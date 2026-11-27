@@ -1,11 +1,8 @@
 package main
 
 import (
-	"encoding/xml"
-	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -19,23 +16,6 @@ func checkBundleWasmToHTML(t *testing.T, wasmFilePath string, wasmArgs []string)
 	}
 	if strings.Contains(html, "<goscript") {
 		t.Fatalf("expected <goscript /> tag to be replaced in bundled HTML")
-	}
-
-	{
-		// HTML parses the inside of <script> tags differently than a generic XML parser.
-		// We need to strip it out for XML validation.
-		scriptTagRegex := regexp.MustCompile(`(?s)<script.*?</script.*?>`)
-		strippedHTML := scriptTagRegex.ReplaceAllString(html, "")
-		decoder := xml.NewDecoder(strings.NewReader(strippedHTML))
-		for {
-			_, err := decoder.Token()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				t.Fatalf("BundleWasmToHTML() produced invalid XML/XHTML: %v", err)
-			}
-		}
 	}
 
 	return html

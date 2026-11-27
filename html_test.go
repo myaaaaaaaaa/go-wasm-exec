@@ -20,8 +20,8 @@ func TestValidateHTML(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:    "valid closing tag with space",
-			html:    "<html><body></html >",
+			name:    "valid html with non-xml script content",
+			html:    "<html><body><script>if (a < b && c > d) {}</script></body></html>",
 			wantErr: false,
 		},
 		{
@@ -30,13 +30,18 @@ func TestValidateHTML(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "only script tag",
+			html:    "<script>console.log(1)</script>",
+			wantErr: true,
+		},
+		{
 			name:    "missing closing html tag",
 			html:    "<html><body>hello</body>",
 			wantErr: true,
 		},
 		{
-			name:    "fragment without html tags",
-			html:    "<div>hello</div>",
+			name:    "mismatched closing tag",
+			html:    "<html><body></div></html>",
 			wantErr: true,
 		},
 	}
