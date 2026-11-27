@@ -88,6 +88,10 @@ document.body.appendChild(pre);
 // generating a self-contained HTML string that runs the WASM bundle.
 // If an error occurs, it logs to stderr and exits via exitf.
 func BundleWasmToHTML(wasmFilePath string, htmlTemplate string, wasmArgs []string) string {
+	if err := ValidateHTML(htmlTemplate); err != nil {
+		exitf("Error validating HTML template: %v\n", err)
+	}
+
 	wasmBytes, err := os.ReadFile(wasmFilePath)
 	if err != nil {
 		exitf("Error reading %s: %v\n", wasmFilePath, err)
@@ -140,7 +144,11 @@ func BundleWasmToHTML(wasmFilePath string, htmlTemplate string, wasmArgs []strin
 
 	goscriptRegex := regexp.MustCompile(`<goscript.*?>`)
 	scriptTag := "<script type=\"module\">" + buf.String() + "</script>"
-	return goscriptRegex.ReplaceAllLiteralString(htmlTemplate, scriptTag)
+	html := goscriptRegex.ReplaceAllLiteralString(htmlTemplate, scriptTag)
+	if err := ValidateHTML(html); err != nil {
+		panic(fmt.Sprintf("BundleWasmToHTML produced invalid HTML: %v", err))
+	}
+	return html
 }
 
 // sendCDP sends a command over WebSocket and blocks until the response with matching id is received.
