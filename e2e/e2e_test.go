@@ -34,7 +34,7 @@ func TestE2E(t *testing.T) {
 		testExec := func(t *testing.T, cmd ...string) {
 			cmd = append(cmd, wasmFile, "flag1", "flag2", "40", "2")
 			runCmd := exec.Command(cmd[0], cmd[1:]...)
-			out, err := runCmd.CombinedOutput()
+			out, err := runCmd.Output()
 			if err == nil {
 				t.Fatalf("Expected command to fail, but succeeded with output:\n%s", out)
 			}
