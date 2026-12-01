@@ -5,6 +5,47 @@
 <head>
 	<meta charset="utf-8" />
 	<title>Go WASM</title>
+	<script type="importmap">
+	{
+		"imports": {
+			"@xterm/xterm": "https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.mjs",
+			"@xterm/xterm/css/xterm.css": "https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.css"
+		},
+		"integrity": {
+			"https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.mjs": "sha384-8Xik+BkzF4UFDtZa8HkUiQ0FE/Xl+03xMuv69uQB3ichDzm8dWs4kPRihQxSZDiY",
+			"https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.css": "sha384-n2n7twoohnW+d3myBKaUgl7DSiwidw6MkQy9oesGzkPpMjejKRR3XlnD+5yCdtBD"
+		}
+	}
+	</script>
+	<script type="module">
+		globalThis.renderConsole = async (text) => {
+			// A bit messy, but it allows us to avoid loading xterm.css if we don't need to.
+			const cssUrl = import.meta.resolve("@xterm/xterm/css/xterm.css");
+			const importMap = JSON.parse(document.querySelector('script[type="importmap"]')?.textContent || "{}");
+			const link = document.createElement("link");
+			link.rel = "stylesheet";
+			link.href = cssUrl;
+			if (importMap.integrity?.[cssUrl]) {
+				link.integrity = importMap.integrity[cssUrl];
+				link.crossOrigin = "anonymous";
+			}
+			const cssLoaded = new Promise((resolve, reject) => {
+				link.onload = resolve;
+				link.onerror = () => reject(new Error("Failed to load " + cssUrl));
+			});
+			document.head.appendChild(link);
+
+			const [{ Terminal }] = await Promise.all([import("@xterm/xterm"), cssLoaded]);
+			const container = document.createElement("div");
+			document.body.appendChild(container);
+			const term = new Terminal({ convertEol: true });
+			term.open(container);
+			if (text) {
+				await new Promise((resolve) => term.write(text, resolve));
+			}
+			await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+		};
+	</script>
 </head>
 
 <body>

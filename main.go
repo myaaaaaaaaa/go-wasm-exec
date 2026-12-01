@@ -57,10 +57,10 @@ console.log = (...args) => {
 	origLog.apply(console, args);
 	outputBuffer.push(args.join(" "));
 };
-globalThis.render = () => {
-	const pre = document.createElement("pre");
-	pre.textContent = outputBuffer.join("\n");
-	document.body.appendChild(pre);
+globalThis.render = async () => {
+	if (globalThis.renderConsole) {
+		await globalThis.renderConsole(outputBuffer.join("\n"));
+	}
 };
 
 {{.WasmExec}}
@@ -494,7 +494,8 @@ func (cfg RunConfig) RunWASMInChrome() int {
 					ExceptionDetails any `json:"exceptionDetails"`
 				}
 				if err := cdp.send("Runtime.evaluate", map[string]any{
-					"expression": "render()",
+					"expression":   "render()",
+					"awaitPromise": true,
 				}, &eval); err != nil {
 					exitf("Error calling render(): %v\n", err)
 				}
