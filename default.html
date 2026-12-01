@@ -8,15 +8,32 @@
 	<script type="importmap">
 	{
 		"imports": {
+			"@xterm/addon-fit": "https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/lib/addon-fit.mjs",
 			"@xterm/xterm": "https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.mjs",
 			"@xterm/xterm/css/xterm.css": "https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.css"
 		},
 		"integrity": {
+			"https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/lib/addon-fit.mjs": "sha384-0/1EW6dUPoaun7dgdlOtb5Wk8x5UQRW6hYM3ihuCCnaA2Xd4HwMFcn378RpxmoAc",
 			"https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.mjs": "sha384-8Xik+BkzF4UFDtZa8HkUiQ0FE/Xl+03xMuv69uQB3ichDzm8dWs4kPRihQxSZDiY",
 			"https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.css": "sha384-n2n7twoohnW+d3myBKaUgl7DSiwidw6MkQy9oesGzkPpMjejKRR3XlnD+5yCdtBD"
 		}
 	}
 	</script>
+	<style>
+		html,
+		body {
+			margin: 0;
+			padding: 0;
+			width: 100%;
+			height: 100%;
+		}
+
+		#console {
+			width: 100%;
+			height: 100%;
+			background: #000;
+		}
+	</style>
 	<script type="module">
 		globalThis.renderConsole = async (text) => {
 			// A bit messy, but it allows us to avoid loading xterm.css if we don't need to.
@@ -35,11 +52,19 @@
 			});
 			document.head.appendChild(link);
 
-			const [{ Terminal }] = await Promise.all([import("@xterm/xterm"), cssLoaded]);
+			const [{ FitAddon }, { Terminal }] = await Promise.all([
+				import("@xterm/addon-fit"),
+				import("@xterm/xterm"),
+				cssLoaded,
+			]);
 			const container = document.createElement("div");
+			container.id = "console";
 			document.body.appendChild(container);
-			const term = new Terminal({ convertEol: true });
+			const term = new Terminal({ convertEol: true, scrollback: 0 });
+			const fitAddon = new FitAddon();
+			term.loadAddon(fitAddon);
 			term.open(container);
+			fitAddon.fit();
 			if (text) {
 				await new Promise((resolve) => term.write(text, resolve));
 			}
