@@ -262,43 +262,56 @@ func (w *wasmConfig) parseWasmFlagSet(name string, rawArgs []string, register fu
 	return nil
 }
 
+func isInlineGo(src string) bool {
+	var (
+		inlinePkgMainRe  = regexp.MustCompile(`\bpackage\s+main\b`)
+		inlineFuncMainRe = regexp.MustCompile(`\bfunc\s+main\s*\(`)
+	)
+
+	return inlinePkgMainRe.MatchString(src) && inlineFuncMainRe.MatchString(src)
+}
+
 func (w *wasmConfig) ensureWasm() error {
 	if isWasm(w.wasmFile) {
 		return nil
 	}
 
-	tmpFile, err := os.CreateTemp(getWasmTempDir(), "wasmbuild-*.wasm")
+	tmpDir, err := os.MkdirTemp(getWasmTempDir(), "wasmbuild-*")
 	if err != nil {
-		return fmt.Errorf("creating temp wasm file: %w", err)
+		return fmt.Errorf("creating temp build dir: %w", err)
 	}
-	tmpPath := tmpFile.Name()
-	tmpFile.Close()
-	if absPath, err := filepath.Abs(tmpPath); err == nil {
-		tmpPath = absPath
+	if absDir, err := filepath.Abs(tmpDir); err == nil {
+		tmpDir = absDir
 	}
+
+	tmpMainWasm := filepath.Join(tmpDir, "main.wasm")
 
 	target := w.wasmFile
 	var dir string
 	if info, err := os.Stat(w.wasmFile); err == nil && info.IsDir() {
 		dir = w.wasmFile
 		target = "."
+	} else if isInlineGo(w.wasmFile) {
+		inlineFile := filepath.Join(tmpDir, "main.go")
+		if err := os.WriteFile(inlineFile, []byte(w.wasmFile), 0644); err != nil {
+			return fmt.Errorf("writing temp main.go: %w", err)
+		}
+		target = inlineFile
 	}
 
-	cmd := exec.Command("go", "build", "-o", tmpPath, target)
+	cmd := exec.Command("go", "build", "-o", tmpMainWasm, target)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		os.Remove(tmpPath)
 		return fmt.Errorf("building WASM from %s: %w", w.wasmFile, err)
 	}
-	if !isWasm(tmpPath) {
-		os.Remove(tmpPath)
+	if !isWasm(tmpMainWasm) {
 		return fmt.Errorf("%s did not produce a WASM binary (expected a main package)", w.wasmFile)
 	}
 
-	w.wasmFile = tmpPath
+	w.wasmFile = tmpMainWasm
 	return nil
 }
 

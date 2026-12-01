@@ -352,7 +352,6 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 		if err := cfg.ensureWasm(); err != nil {
 			t.Fatalf("ensureWasm() unexpected error: %v", err)
 		}
-		defer os.Remove(cfg.wasmFile)
 
 		if cfg.wasmFile == "proj" || !isWasm(cfg.wasmFile) {
 			t.Errorf("expected cfg.wasmFile to be a built WASM binary, got %q", cfg.wasmFile)
@@ -368,9 +367,20 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 		if err := cfg.ensureWasm(); err != nil {
 			t.Fatalf("ensureWasm() unexpected error: %v", err)
 		}
-		defer os.Remove(cfg.wasmFile)
 
 		if cfg.wasmFile == "hello.go" || !isWasm(cfg.wasmFile) {
+			t.Errorf("expected cfg.wasmFile to be a built WASM binary, got %q", cfg.wasmFile)
+		}
+	})
+
+	t.Run("inline go program", func(t *testing.T) {
+		const inlineSrc = `package main; import "fmt"; func main() { fmt.Println("hi") }`
+		cfg := wasmConfig{wasmFile: inlineSrc}
+		if err := cfg.ensureWasm(); err != nil {
+			t.Fatalf("ensureWasm() unexpected error: %v", err)
+		}
+
+		if cfg.wasmFile == inlineSrc || !isWasm(cfg.wasmFile) {
 			t.Errorf("expected cfg.wasmFile to be a built WASM binary, got %q", cfg.wasmFile)
 		}
 	})
@@ -395,7 +405,6 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 
 		cfg := wasmConfig{wasmFile: "lib"}
 		if err := cfg.ensureWasm(); err == nil {
-			os.Remove(cfg.wasmFile)
 			t.Fatalf("ensureWasm() succeeded on non-main package, expected error")
 		}
 	})
