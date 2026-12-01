@@ -1,7 +1,9 @@
 package e2e
 
 import (
+	"bytes"
 	"errors"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,6 +73,38 @@ func TestE2E(t *testing.T) {
 		output := string(out)
 		if !strings.Contains(output, "<div>Hello from DOM!</div>") {
 			t.Errorf("Expected output to contain '<div>Hello from DOM!</div>', got:\n%s", output)
+		}
+	})
+
+	t.Run("Screenshot", func(t *testing.T) {
+		domWasm := filepath.Join(tmpDir, "dom.wasm")
+		wasmBuild := exec.Command("go", "build", "-o", domWasm, "dom.go")
+		wasmBuild.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+		if err := wasmBuild.Run(); err != nil {
+			t.Fatalf("Failed to build dom.wasm: %v", err)
+		}
+
+		screenshotPath := filepath.Join(tmpDir, "capture.png")
+		runCmd := exec.Command(execBin, "screenshot", "-o", screenshotPath, "-width", "640", "-height", "480", domWasm)
+		out, err := runCmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("Failed to run screenshot with go-wasm-exec: %v\nOutput:\n%s", err, out)
+		}
+
+		if !strings.Contains(string(out), "<div>Hello from DOM!</div>") {
+			t.Errorf("Expected output to contain '<div>Hello from DOM!</div>', got:\n%s", out)
+		}
+
+		imgBytes, err := os.ReadFile(screenshotPath)
+		if err != nil {
+			t.Fatalf("Failed to read screenshot %s: %v", screenshotPath, err)
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(imgBytes))
+		if err != nil {
+			t.Fatalf("Failed to decode screenshot PNG: %v", err)
+		}
+		if cfg.Width != 640 || cfg.Height != 480 {
+			t.Errorf("Expected screenshot dimensions 640x480, got %dx%d", cfg.Width, cfg.Height)
 		}
 	})
 }

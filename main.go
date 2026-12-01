@@ -7,6 +7,8 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -151,11 +153,16 @@ func BundleWasmToHTML(wasmFilePath string, htmlTemplate string, wasmArgs []strin
 }
 
 // sendCDP sends a command over WebSocket and blocks until the response with matching id is received.
-func sendCDP(ctx context.Context, c *websocket.Conn, id int, method string, params any, result any) error {
+func sendCDP(ctx context.Context, c *websocket.Conn, id int, sessionID string, method string, params any, result any) error {
 	req := map[string]any{
 		"id":     id,
 		"method": method,
-		"params": params,
+	}
+	if sessionID != "" {
+		req["sessionId"] = sessionID
+	}
+	if params != nil {
+		req["params"] = params
 	}
 	if err := wsjson.Write(ctx, c, req); err != nil {
 		return err
@@ -176,15 +183,35 @@ func sendCDP(ctx context.Context, c *websocket.Conn, id int, method string, para
 		if resp.Error != nil {
 			return fmt.Errorf("CDP error: %v", resp.Error)
 		}
+		if result == nil {
+			return nil
+		}
 
 		return json.Unmarshal(resp.Result, result)
 	}
 }
 
-// RunHTMLInChrome takes a self-contained HTML string, executes it in
-// headless Chrome, and pipes the console/websocket output to stdout.
+// Config holds execution and optional screenshot settings for running WASM in Chrome.
+type Config struct {
+	wasmFile    string
+	args        []string
+	htmlContent string
+	output      string
+	width       int
+	height      int
+}
+
+// RunHTMLInChrome executes cfg.htmlContent in headless Chrome, pipes console
+// output to stdout, optionally saves a screenshot, and returns the exit code.
 // If an error occurs, it logs to stderr and exits via exitf.
-func RunHTMLInChrome(htmlContent string) int {
+func (cfg Config) RunHTMLInChrome() int {
+	if (cfg.width > 0) != (cfg.height > 0) {
+		panic(fmt.Sprintf("RunHTMLInChrome called with partial viewport dimensions: %dx%d", cfg.width, cfg.height))
+	}
+	if cfg.output != "" && (cfg.width <= 0 || cfg.height <= 0) {
+		panic(fmt.Sprintf("RunHTMLInChrome called with screenshot output %q and invalid dimensions %dx%d", cfg.output, cfg.width, cfg.height))
+	}
+
 	wasmTempDir := getWasmTempDir()
 
 	tmpFile, err := os.CreateTemp(wasmTempDir, "htmleval-*.html")
@@ -193,7 +220,7 @@ func RunHTMLInChrome(htmlContent string) int {
 	}
 	defer os.Remove(tmpFile.Name())
 
-	if _, err := tmpFile.WriteString(htmlContent); err != nil {
+	if _, err := tmpFile.WriteString(cfg.htmlContent); err != nil {
 		exitf("Error writing temp file: %v\n", err)
 	}
 	tmpFile.Close()
@@ -285,17 +312,24 @@ func RunHTMLInChrome(htmlContent string) int {
 	}
 	defer c.Close(websocket.StatusNormalClosure, "")
 
+	nextID := 1
+	allocID := func() int {
+		id := nextID
+		nextID++
+		return id
+	}
+
 	var createTarget struct {
 		TargetID string `json:"targetId"`
 	}
-	if err := sendCDP(ctx, c, 1, "Target.createTarget", map[string]any{"url": "about:blank"}, &createTarget); err != nil {
+	if err := sendCDP(ctx, c, allocID(), "", "Target.createTarget", map[string]any{"url": "about:blank"}, &createTarget); err != nil {
 		exitf("Error creating page target: %v\n", err)
 	}
 
 	var attachTarget struct {
 		SessionID string `json:"sessionId"`
 	}
-	if err := sendCDP(ctx, c, 2, "Target.attachToTarget", map[string]any{
+	if err := sendCDP(ctx, c, allocID(), "", "Target.attachToTarget", map[string]any{
 		"targetId": createTarget.TargetID,
 		"flatten":  true,
 	}, &attachTarget); err != nil {
@@ -304,26 +338,35 @@ func RunHTMLInChrome(htmlContent string) int {
 
 	sessionID := attachTarget.SessionID
 
-	wsjson.Write(ctx, c, map[string]any{
-		"id":        3,
-		"sessionId": sessionID,
-		"method":    "Runtime.enable",
-	})
-	wsjson.Write(ctx, c, map[string]any{
-		"id":        4,
-		"sessionId": sessionID,
-		"method":    "Page.enable",
-	})
+	if err := sendCDP(ctx, c, allocID(), sessionID, "Runtime.enable", nil, nil); err != nil {
+		exitf("Error enabling Runtime domain: %v\n", err)
+	}
+	if err := sendCDP(ctx, c, allocID(), sessionID, "Page.enable", nil, nil); err != nil {
+		exitf("Error enabling Page domain: %v\n", err)
+	}
+
+	if cfg.width > 0 && cfg.height > 0 {
+		if err := sendCDP(ctx, c, allocID(), sessionID, "Emulation.setDeviceMetricsOverride", map[string]any{
+			"width":             cfg.width,
+			"height":            cfg.height,
+			"deviceScaleFactor": 1,
+			"mobile":            false,
+		}, nil); err != nil {
+			exitf("Error setting viewport size: %v\n", err)
+		}
+	}
 
 	fileURL := "file://" + filepath.ToSlash(tmpFile.Name())
-	wsjson.Write(ctx, c, map[string]any{
-		"id":        5,
+	if err := wsjson.Write(ctx, c, map[string]any{
+		"id":        allocID(),
 		"sessionId": sessionID,
 		"method":    "Page.navigate",
 		"params": map[string]any{
 			"url": fileURL,
 		},
-	})
+	}); err != nil {
+		exitf("Error navigating to page: %v\n", err)
+	}
 
 	for {
 		var msg struct {
@@ -359,17 +402,27 @@ func RunHTMLInChrome(htmlContent string) int {
 			if err != nil {
 				exitf("Error: Could not parse exit code from WASM: %v\n", line)
 			}
+			if cfg.output != "" {
+				var capture struct {
+					Data string `json:"data"`
+				}
+				if err := sendCDP(ctx, c, allocID(), sessionID, "Page.captureScreenshot", map[string]any{
+					"format": "png",
+				}, &capture); err != nil {
+					exitf("Error capturing screenshot: %v\n", err)
+				}
+				imgBytes, err := base64.StdEncoding.DecodeString(capture.Data)
+				if err != nil {
+					exitf("Error decoding screenshot: %v\n", err)
+				}
+				if err := os.WriteFile(cfg.output, imgBytes, 0644); err != nil {
+					exitf("Error writing screenshot: %v\n", err)
+				}
+			}
 			return exitCode
 		}
 		fmt.Println(line)
 	}
-}
-
-// executeWasm is a helper to combine the bundling and execution phases.
-func executeWasm(wasmFile string, args []string) {
-	html := BundleWasmToHTML(wasmFile, defaultHTMLTemplate, args)
-	code := RunHTMLInChrome(html)
-	os.Exit(code)
 }
 
 func isWasm(path string) bool {
@@ -385,6 +438,53 @@ func isWasm(path string) bool {
 	}
 
 	return string(buf[:]) == "\x00asm"
+}
+
+func parseScreenshotArgs(screenshotArgs []string) (Config, error) {
+	cfg := Config{
+		output: "screenshot.png",
+		width:  1280,
+		height: 720,
+	}
+
+	var buf bytes.Buffer
+	fs := flag.NewFlagSet("screenshot", flag.ContinueOnError)
+	fs.SetOutput(&buf)
+	fs.Usage = func() {
+		fmt.Fprintf(&buf, "Usage: %s screenshot [flags] <binary.wasm> [args...]\n", os.Args[0])
+		fs.PrintDefaults()
+	}
+
+	fs.StringVar(&cfg.output, "o", cfg.output, "Output PNG file path (alias for -output)")
+	fs.StringVar(&cfg.output, "output", cfg.output, "Output PNG file path")
+	fs.IntVar(&cfg.width, "w", cfg.width, "Viewport width in pixels (alias for -width)")
+	fs.IntVar(&cfg.width, "width", cfg.width, "Viewport width in pixels")
+	fs.IntVar(&cfg.height, "height", cfg.height, "Viewport height in pixels")
+
+	if err := fs.Parse(screenshotArgs); err != nil {
+		return Config{}, errors.New(strings.TrimSpace(buf.String()))
+	}
+
+	if cfg.output == "" {
+		return Config{}, errors.New("output path cannot be empty")
+	}
+	if cfg.width <= 0 || cfg.height <= 0 {
+		return Config{}, fmt.Errorf("width and height must be positive, got %dx%d", cfg.width, cfg.height)
+	}
+
+	posArgs := fs.Args()
+	if len(posArgs) < 1 {
+		fs.Usage()
+		return Config{}, fmt.Errorf("missing WASM binary path\n%s", strings.TrimSpace(buf.String()))
+	}
+
+	cfg.wasmFile = posArgs[0]
+	if !isWasm(cfg.wasmFile) {
+		return Config{}, fmt.Errorf("%s is not a valid WASM file (missing magic header)", cfg.wasmFile)
+	}
+	cfg.args = posArgs[1:]
+
+	return cfg, nil
 }
 
 func parseBundleArgs(bundleArgs []string) (wasmFile, htmlTemplate string, args []string) {
@@ -470,8 +570,8 @@ func help() {
 	fmt.Fprintf(os.Stderr, "Usage:\n")
 	//fmt.Fprintf(os.Stderr, "  %s install                        - Installs utilities and dependencies\n", bin)
 	fmt.Fprintf(os.Stderr, "  %s bundle <binary.wasm> [template.html] [args...] - Prints the bundled HTML to stdout\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s run <binary.wasm> [args...]    - Runs the WASM file in headless Chrome\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]        - Runs the WASM file (go_js_wasm_exec compatible)\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s screenshot [flags] <binary.wasm> [args...]     - Runs the WASM file and saves a screenshot\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]                        - Runs the WASM file (go_js_wasm_exec compatible)\n", bin)
 	os.Exit(1)
 }
 
@@ -489,17 +589,6 @@ func main() {
 
 		// Print directly to stdout
 		fmt.Println(html)
-
-	case "run":
-		// Subcommand: Explicitly run the WASM file in Chrome.
-		if len(os.Args) < 3 {
-			exitf("Usage: %s run <binary.wasm> [args...]\n", os.Args[0])
-		}
-
-		wasmFile := os.Args[2]
-		args := os.Args[3:]
-
-		executeWasm(wasmFile, args)
 
 	case "install":
 		// Subcommand: Install utilities and dependencies.
@@ -523,6 +612,16 @@ func main() {
 		}
 		fmt.Print(message)
 
+	case "screenshot":
+		// Subcommand: Run the WASM file in Chrome and save a screenshot.
+		cfg, err := parseScreenshotArgs(os.Args[2:])
+		if err != nil {
+			exitf("%v\n", err)
+		}
+
+		cfg.htmlContent = BundleWasmToHTML(cfg.wasmFile, defaultHTMLTemplate, cfg.args)
+		os.Exit(cfg.RunHTMLInChrome())
+
 	default:
 		// go_js_wasm_exec compatibility mode.
 		// `go run` or `go test` will call this binary directly with the
@@ -531,7 +630,9 @@ func main() {
 		args := os.Args[2:]
 
 		if isWasm(wasmFile) {
-			executeWasm(wasmFile, args)
+			var cfg Config
+			cfg.htmlContent = BundleWasmToHTML(wasmFile, defaultHTMLTemplate, args)
+			os.Exit(cfg.RunHTMLInChrome())
 		} else {
 			fmt.Fprintln(os.Stderr, wasmFile, "does not appear to be a valid WASM file")
 			help()
