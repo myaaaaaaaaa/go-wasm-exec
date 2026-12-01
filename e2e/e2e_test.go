@@ -107,4 +107,22 @@ func TestE2E(t *testing.T) {
 			t.Errorf("Expected screenshot dimensions 640x480, got %dx%d", cfg.Width, cfg.Height)
 		}
 	})
+
+	t.Run("GoSource", func(t *testing.T) {
+		runOut, err := exec.Command(execBin, "run", "exitcode.go", "arg1", "arg2").CombinedOutput()
+		if err != nil {
+			t.Fatalf("Failed to run exitcode.go with go-wasm-exec: %v\nOutput:\n%s", err, runOut)
+		}
+		if !strings.Contains(string(runOut), "Flag: arg1") || !strings.Contains(string(runOut), "Flag: arg2") {
+			t.Errorf("Expected output to contain 'Flag: arg1' and 'Flag: arg2', got:\n%s", runOut)
+		}
+
+		bundleOut, err := exec.Command(execBin, "bundle", "exitcode.go", "arg1").CombinedOutput()
+		if err != nil {
+			t.Fatalf("Failed to bundle exitcode.go with go-wasm-exec: %v\nOutput:\n%s", err, bundleOut)
+		}
+		if !strings.Contains(string(bundleOut), "<script type=\"module\">") {
+			t.Errorf("Expected bundled HTML output, got:\n%s", bundleOut)
+		}
+	})
 }

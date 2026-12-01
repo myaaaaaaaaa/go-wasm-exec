@@ -55,16 +55,12 @@ func TestParseBundleArgs(t *testing.T) {
 
 	const (
 		wasmFile    = "test.wasm"
-		notWasmFile = "not.wasm"
 		dummyWasm   = "\x00asm\x01\x00\x00\x00"
 		htmlFile    = "custom.html"
 		htmlContent = "<html><body>custom</body></html>"
 	)
 	if err := os.WriteFile(wasmFile, []byte(dummyWasm), 0644); err != nil {
 		t.Fatalf("failed to create dummy wasm file: %v", err)
-	}
-	if err := os.WriteFile(notWasmFile, []byte("nope"), 0644); err != nil {
-		t.Fatalf("failed to create non-wasm file: %v", err)
 	}
 	if err := os.WriteFile(htmlFile, []byte(htmlContent), 0644); err != nil {
 		t.Fatalf("failed to create custom html file: %v", err)
@@ -157,12 +153,24 @@ func TestParseBundleArgs(t *testing.T) {
 		}
 	})
 
+	t.Run("package target", func(t *testing.T) {
+		cfg, err := parseBundleArgs([]string{"./cmd/app", "--flag"})
+		if err != nil {
+			t.Fatalf("parseBundleArgs() unexpected error: %v", err)
+		}
+		if cfg.wasmFile != "./cmd/app" {
+			t.Errorf("got wasmFile %q, want %q", cfg.wasmFile, "./cmd/app")
+		}
+		if !slices.Equal(cfg.args, []string{"--flag"}) {
+			t.Errorf("got args %v, want %v", cfg.args, []string{"--flag"})
+		}
+	})
+
 	invalidCases := []struct {
 		name string
 		args []string
 	}{
 		{name: "missing wasm", args: []string{"-t", htmlFile}},
-		{name: "non-wasm file", args: []string{notWasmFile}},
 		{name: "missing template file", args: []string{"-t", "missing.html", wasmFile}},
 		{name: "unknown flag", args: []string{"--unknown", wasmFile}},
 	}
@@ -223,15 +231,11 @@ func TestParseRunArgs(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	const (
-		wasmFile    = "test.wasm"
-		notWasmFile = "not.wasm"
-		dummyWasm   = "\x00asm\x01\x00\x00\x00"
+		wasmFile  = "test.wasm"
+		dummyWasm = "\x00asm\x01\x00\x00\x00"
 	)
 	if err := os.WriteFile(wasmFile, []byte(dummyWasm), 0644); err != nil {
 		t.Fatalf("failed to create dummy wasm file: %v", err)
-	}
-	if err := os.WriteFile(notWasmFile, []byte("nope"), 0644); err != nil {
-		t.Fatalf("failed to create non-wasm file: %v", err)
 	}
 
 	t.Run("defaults", func(t *testing.T) {
@@ -280,12 +284,21 @@ func TestParseRunArgs(t *testing.T) {
 		}
 	})
 
+	t.Run("package target", func(t *testing.T) {
+		cfg, err := parseRunArgs([]string{"."})
+		if err != nil {
+			t.Fatalf("parseRunArgs() unexpected error: %v", err)
+		}
+		if cfg.wasmFile != "." {
+			t.Errorf("got wasmFile %q, want %q", cfg.wasmFile, ".")
+		}
+	})
+
 	invalidCases := []struct {
 		name string
 		args []string
 	}{
 		{name: "missing wasm", args: []string{"-s", "out.png"}},
-		{name: "non-wasm file", args: []string{notWasmFile}},
 		{name: "zero width", args: []string{"-width", "0", wasmFile}},
 		{name: "negative height", args: []string{"-height", "-10", wasmFile}},
 		{name: "unknown flag", args: []string{"--unknown", wasmFile}},
@@ -297,4 +310,93 @@ func TestParseRunArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWasmConfigEnsureWasm(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	const (
+		wasmFile    = "test.wasm"
+		notWasmFile = "not.wasm"
+		dummyWasm   = "\x00asm\x01\x00\x00\x00"
+	)
+	if err := os.WriteFile(wasmFile, []byte(dummyWasm), 0644); err != nil {
+		t.Fatalf("failed to create dummy wasm file: %v", err)
+	}
+	if err := os.WriteFile(notWasmFile, []byte("nope"), 0644); err != nil {
+		t.Fatalf("failed to create non-wasm file: %v", err)
+	}
+
+	t.Run("wasm binary is no-op", func(t *testing.T) {
+		cfg := wasmConfig{wasmFile: wasmFile}
+		if err := cfg.ensureWasm(); err != nil {
+			t.Fatalf("ensureWasm() unexpected error: %v", err)
+		}
+		if cfg.wasmFile != wasmFile {
+			t.Errorf("got wasmFile %q, want %q", cfg.wasmFile, wasmFile)
+		}
+	})
+
+	t.Run("go project directory", func(t *testing.T) {
+		if err := os.Mkdir("proj", 0755); err != nil {
+			t.Fatalf("failed to create project dir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join("proj", "go.mod"), []byte("module example.com/proj\n\ngo 1.24\n"), 0644); err != nil {
+			t.Fatalf("failed to write go.mod: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join("proj", "main.go"), []byte("package main\nfunc main() {}\n"), 0644); err != nil {
+			t.Fatalf("failed to write main.go: %v", err)
+		}
+
+		cfg := wasmConfig{wasmFile: "proj"}
+		if err := cfg.ensureWasm(); err != nil {
+			t.Fatalf("ensureWasm() unexpected error: %v", err)
+		}
+		defer os.Remove(cfg.wasmFile)
+
+		if cfg.wasmFile == "proj" || !isWasm(cfg.wasmFile) {
+			t.Errorf("expected cfg.wasmFile to be a built WASM binary, got %q", cfg.wasmFile)
+		}
+	})
+
+	t.Run("go source file", func(t *testing.T) {
+		if err := os.WriteFile("hello.go", []byte("package main\nfunc main() {}\n"), 0644); err != nil {
+			t.Fatalf("failed to write hello.go: %v", err)
+		}
+
+		cfg := wasmConfig{wasmFile: "hello.go"}
+		if err := cfg.ensureWasm(); err != nil {
+			t.Fatalf("ensureWasm() unexpected error: %v", err)
+		}
+		defer os.Remove(cfg.wasmFile)
+
+		if cfg.wasmFile == "hello.go" || !isWasm(cfg.wasmFile) {
+			t.Errorf("expected cfg.wasmFile to be a built WASM binary, got %q", cfg.wasmFile)
+		}
+	})
+
+	t.Run("non-go file fails", func(t *testing.T) {
+		cfg := wasmConfig{wasmFile: notWasmFile}
+		if err := cfg.ensureWasm(); err == nil {
+			t.Fatalf("ensureWasm() succeeded on non-go file, expected error")
+		}
+	})
+
+	t.Run("library package fails", func(t *testing.T) {
+		if err := os.Mkdir("lib", 0755); err != nil {
+			t.Fatalf("failed to create lib dir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join("lib", "go.mod"), []byte("module example.com/lib\n\ngo 1.24\n"), 0644); err != nil {
+			t.Fatalf("failed to write go.mod: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join("lib", "lib.go"), []byte("package lib\n"), 0644); err != nil {
+			t.Fatalf("failed to write lib.go: %v", err)
+		}
+
+		cfg := wasmConfig{wasmFile: "lib"}
+		if err := cfg.ensureWasm(); err == nil {
+			os.Remove(cfg.wasmFile)
+			t.Fatalf("ensureWasm() succeeded on non-main package, expected error")
+		}
+	})
 }

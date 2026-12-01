@@ -239,7 +239,7 @@ func (w *wasmConfig) parseWasmFlagSet(name string, rawArgs []string, register fu
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(&buf)
 	fs.Usage = func() {
-		fmt.Fprintf(&buf, "Usage: %s %s [flags] <binary.wasm> [args...]\n", os.Args[0], name)
+		fmt.Fprintf(&buf, "Usage: %s %s [flags] <binary.wasm|package> [args...]\n", os.Args[0], name)
 		fs.PrintDefaults()
 	}
 
@@ -252,14 +252,51 @@ func (w *wasmConfig) parseWasmFlagSet(name string, rawArgs []string, register fu
 	posArgs := fs.Args()
 	if len(posArgs) < 1 {
 		fs.Usage()
-		return fmt.Errorf("missing WASM binary path\n%s", strings.TrimSpace(buf.String()))
+		return fmt.Errorf("missing WASM binary or Go package path\n%s", strings.TrimSpace(buf.String()))
 	}
 
 	w.wasmFile = posArgs[0]
-	if !isWasm(w.wasmFile) {
-		return fmt.Errorf("%s is not a valid WASM file (missing magic header)", w.wasmFile)
-	}
 	w.args = posArgs[1:]
+	return nil
+}
+
+func (w *wasmConfig) ensureWasm() error {
+	if isWasm(w.wasmFile) {
+		return nil
+	}
+
+	tmpFile, err := os.CreateTemp(getWasmTempDir(), "wasmbuild-*.wasm")
+	if err != nil {
+		return fmt.Errorf("creating temp wasm file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	tmpFile.Close()
+	if absPath, err := filepath.Abs(tmpPath); err == nil {
+		tmpPath = absPath
+	}
+
+	target := w.wasmFile
+	var dir string
+	if info, err := os.Stat(w.wasmFile); err == nil && info.IsDir() {
+		dir = w.wasmFile
+		target = "."
+	}
+
+	cmd := exec.Command("go", "build", "-o", tmpPath, target)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		os.Remove(tmpPath)
+		return fmt.Errorf("building WASM from %s: %w", w.wasmFile, err)
+	}
+	if !isWasm(tmpPath) {
+		os.Remove(tmpPath)
+		return fmt.Errorf("%s did not produce a WASM binary (expected a main package)", w.wasmFile)
+	}
+
+	w.wasmFile = tmpPath
 	return nil
 }
 
@@ -586,9 +623,9 @@ func help() {
 	bin := os.Args[0]
 	fmt.Fprintf(os.Stderr, "Usage:\n")
 	//fmt.Fprintf(os.Stderr, "  %s install                        - Installs utilities and dependencies\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s bundle [flags] <binary.wasm> [args...] - Bundles the WASM file into HTML\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s run [flags] <binary.wasm> [args...]    - Runs the WASM file in headless Chrome\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]                - Runs the WASM file (go_js_wasm_exec compatible)\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s bundle [flags] <binary.wasm|package> [args...] - Bundles the WASM file or Go package into HTML\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s run [flags] <binary.wasm|package> [args...]    - Runs the WASM file or Go package in headless Chrome\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]                        - Runs the WASM file (go_js_wasm_exec compatible)\n", bin)
 	os.Exit(1)
 }
 
@@ -628,6 +665,9 @@ func main() {
 		if err != nil {
 			exitf("%v\n", err)
 		}
+		if err := cfg.ensureWasm(); err != nil {
+			exitf("%v\n", err)
+		}
 
 		html := BundleWasmToHTML(cfg.wasmFile, cfg.htmlTemplate, cfg.args)
 		if !cfg.open {
@@ -648,6 +688,9 @@ func main() {
 		// Subcommand: Run the WASM file in Chrome, optionally saving a screenshot.
 		cfg, err := parseRunArgs(os.Args[2:])
 		if err != nil {
+			exitf("%v\n", err)
+		}
+		if err := cfg.ensureWasm(); err != nil {
 			exitf("%v\n", err)
 		}
 
