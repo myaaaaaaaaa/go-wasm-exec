@@ -85,7 +85,7 @@ func TestE2E(t *testing.T) {
 		}
 
 		screenshotPath := filepath.Join(tmpDir, "capture.png")
-		runCmd := exec.Command(execBin, "run", "-screenshot", screenshotPath, "-width", "640", "-height", "480", domWasm)
+		runCmd := exec.Command(execBin, "run", "-screenshot", screenshotPath, "-size", "640x480", domWasm)
 		out, err := runCmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("Failed to run screenshot with go-wasm-exec: %v\nOutput:\n%s", err, out)

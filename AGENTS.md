@@ -7,7 +7,7 @@
 `run` and `bundle` accept a `.wasm` binary, a Go file/directory/package, or an inline `package main` snippet:
 
 ```sh
-go run . run -screenshot /tmp/out.png -width 640 -height 480 'package main; import "fmt"; func main() { fmt.Println("Hello, WASM!") }'
+go run . run -screenshot /tmp/out.png -size 640x480 'package main; import "fmt"; func main() { fmt.Println("Hello, WASM!") }'
 ```
 
 ## Testing

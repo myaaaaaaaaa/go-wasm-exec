@@ -246,6 +246,11 @@ func (w *wasmConfig) parseWasmFlagSet(name string, rawArgs []string, register fu
 	}
 
 	register(fs)
+	fs.VisitAll(func(f *flag.Flag) {
+		if len(f.Name) < 2 {
+			panic(fmt.Sprintf("flag %q is a single-letter shorthand; use descriptive flag names so CLI examples stay readable", f.Name))
+		}
+	})
 
 	if err := fs.Parse(rawArgs); err != nil {
 		return errors.New(strings.TrimSpace(buf.String()))
@@ -554,25 +559,34 @@ func isWasm(path string) bool {
 }
 
 func parseRunArgs(runArgs []string) (RunConfig, error) {
-	cfg := RunConfig{
-		width:  1280,
-		height: 720,
-	}
+	var cfg RunConfig
+	sizeStr := "1280x720"
 
 	if err := cfg.parseWasmFlagSet("run", runArgs, func(fs *flag.FlagSet) {
-		fs.StringVar(&cfg.screenshot, "s", cfg.screenshot, "Optional PNG screenshot output path (alias for -screenshot)")
 		fs.StringVar(&cfg.screenshot, "screenshot", cfg.screenshot, "Optional PNG screenshot output path")
-		fs.IntVar(&cfg.width, "w", cfg.width, "Viewport width in pixels (alias for -width)")
-		fs.IntVar(&cfg.width, "width", cfg.width, "Viewport width in pixels")
-		fs.IntVar(&cfg.height, "height", cfg.height, "Viewport height in pixels")
+		fs.StringVar(&sizeStr, "size", sizeStr, "Viewport dimensions in pixels (WIDTHxHEIGHT)")
 	}); err != nil {
 		return RunConfig{}, err
 	}
 
-	if cfg.width <= 0 || cfg.height <= 0 {
-		return RunConfig{}, fmt.Errorf("width and height must be positive, got %dx%d", cfg.width, cfg.height)
+	wStr, hStr, ok := strings.Cut(strings.ToLower(sizeStr), "x")
+	if !ok {
+		return RunConfig{}, fmt.Errorf("invalid -size %q: expected WIDTHxHEIGHT (e.g. 1280x720)", sizeStr)
+	}
+	w, err := strconv.Atoi(wStr)
+	if err != nil {
+		return RunConfig{}, fmt.Errorf("invalid -size %q: invalid width %q", sizeStr, wStr)
+	}
+	h, err := strconv.Atoi(hStr)
+	if err != nil {
+		return RunConfig{}, fmt.Errorf("invalid -size %q: invalid height %q", sizeStr, hStr)
+	}
+	if w <= 0 || h <= 0 {
+		return RunConfig{}, fmt.Errorf("width and height must be positive, got %dx%d", w, h)
 	}
 
+	cfg.width = w
+	cfg.height = h
 	return cfg, nil
 }
 
@@ -590,7 +604,6 @@ func parseBundleArgs(bundleArgs []string) (BundleConfig, error) {
 	var templatePath string
 
 	if err := cfg.parseWasmFlagSet("bundle", bundleArgs, func(fs *flag.FlagSet) {
-		fs.StringVar(&templatePath, "t", "", "Optional HTML template file path (alias for -template)")
 		fs.StringVar(&templatePath, "template", "", "Optional HTML template file path")
 		fs.BoolVar(&cfg.open, "open", false, "Write HTML to a temp file, print its file:// URI, and open it in Chrome (--incognito)")
 	}); err != nil {

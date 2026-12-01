@@ -85,8 +85,8 @@ func TestParseBundleArgs(t *testing.T) {
 		}
 	})
 
-	t.Run("short template flag", func(t *testing.T) {
-		cfg, err := parseBundleArgs([]string{"-t", htmlFile, wasmFile})
+	t.Run("template flag", func(t *testing.T) {
+		cfg, err := parseBundleArgs([]string{"-template", htmlFile, wasmFile})
 		if err != nil {
 			t.Fatalf("parseBundleArgs() unexpected error: %v", err)
 		}
@@ -170,8 +170,8 @@ func TestParseBundleArgs(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "missing wasm", args: []string{"-t", htmlFile}},
-		{name: "missing template file", args: []string{"-t", "missing.html", wasmFile}},
+		{name: "missing wasm", args: []string{"-template", htmlFile}},
+		{name: "missing template file", args: []string{"-template", "missing.html", wasmFile}},
 		{name: "unknown flag", args: []string{"--unknown", wasmFile}},
 	}
 	for _, tc := range invalidCases {
@@ -257,9 +257,9 @@ func TestParseRunArgs(t *testing.T) {
 		}
 	})
 
-	t.Run("short flags", func(t *testing.T) {
+	t.Run("single-dash flags", func(t *testing.T) {
 		const outPath = "out.png"
-		cfg, err := parseRunArgs([]string{"-s", outPath, "-w", "800", "-height", "600", wasmFile})
+		cfg, err := parseRunArgs([]string{"-screenshot", outPath, "-size", "800x600", wasmFile})
 		if err != nil {
 			t.Fatalf("parseRunArgs() unexpected error: %v", err)
 		}
@@ -271,7 +271,7 @@ func TestParseRunArgs(t *testing.T) {
 	t.Run("long flags and wasm args", func(t *testing.T) {
 		const outPath = "view.png"
 		extraArgs := []string{"--app-flag", "val"}
-		in := append([]string{"--screenshot", outPath, "--width", "1024", "--height", "768", wasmFile}, extraArgs...)
+		in := append([]string{"--screenshot", outPath, "--size", "1024x768", wasmFile}, extraArgs...)
 		cfg, err := parseRunArgs(in)
 		if err != nil {
 			t.Fatalf("parseRunArgs() unexpected error: %v", err)
@@ -298,9 +298,12 @@ func TestParseRunArgs(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "missing wasm", args: []string{"-s", "out.png"}},
-		{name: "zero width", args: []string{"-width", "0", wasmFile}},
-		{name: "negative height", args: []string{"-height", "-10", wasmFile}},
+		{name: "missing wasm", args: []string{"-screenshot", "out.png"}},
+		{name: "missing x separator", args: []string{"-size", "640", wasmFile}},
+		{name: "extra dimension", args: []string{"-size", "640x480x10", wasmFile}},
+		{name: "non-numeric size", args: []string{"-size", "ax480", wasmFile}},
+		{name: "zero width", args: []string{"-size", "0x480", wasmFile}},
+		{name: "negative height", args: []string{"-size", "640x-10", wasmFile}},
 		{name: "unknown flag", args: []string{"--unknown", wasmFile}},
 	}
 	for _, tc := range invalidCases {
