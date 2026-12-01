@@ -76,12 +76,11 @@ try {
 	exitCode = 1;
 }
 
-console.log(exitSentinelPrefix + exitCode);
-
 const pre = document.createElement("pre");
 pre.textContent = outputBuffer.join("\n");
 document.body.appendChild(pre);
 
+console.log(exitSentinelPrefix + exitCode);
 `
 
 // BundleWasmToHTML takes a path to a WASM file and any runtime arguments,
