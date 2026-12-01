@@ -50,11 +50,17 @@ var defaultHTMLTemplate string
 var denoWasmExecJS string
 
 const jsTemplate = `
-const outputBuffer = [];
 const origLog = console.log;
+
+const outputBuffer = [];
 console.log = (...args) => {
 	origLog.apply(console, args);
 	outputBuffer.push(args.join(" "));
+};
+globalThis.render = () => {
+	const pre = document.createElement("pre");
+	pre.textContent = outputBuffer.join("\n");
+	document.body.appendChild(pre);
 };
 
 {{.WasmExec}}
@@ -78,11 +84,7 @@ try {
 	exitCode = 1;
 }
 
-const pre = document.createElement("pre");
-pre.textContent = outputBuffer.join("\n");
-document.body.appendChild(pre);
-
-console.log(exitSentinelPrefix + exitCode);
+origLog(exitSentinelPrefix + exitCode);
 `
 
 // BundleWasmToHTML takes a path to a WASM file and any runtime arguments,
@@ -488,6 +490,18 @@ func (cfg RunConfig) RunWASMInChrome() int {
 				exitf("Error: Could not parse exit code from WASM: %v\n", line)
 			}
 			if cfg.screenshot != "" {
+				var eval struct {
+					ExceptionDetails any `json:"exceptionDetails"`
+				}
+				if err := cdp.send("Runtime.evaluate", map[string]any{
+					"expression": "render()",
+				}, &eval); err != nil {
+					exitf("Error calling render(): %v\n", err)
+				}
+				if eval.ExceptionDetails != nil {
+					exitf("Error in render(): %v\n", eval.ExceptionDetails)
+				}
+
 				var capture struct {
 					Data string `json:"data"`
 				}
