@@ -172,7 +172,7 @@ func TestInstallGoJsWasmExec(t *testing.T) {
 	}
 }
 
-func TestParseScreenshotArgs(t *testing.T) {
+func TestParseRunArgs(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	const (
@@ -188,15 +188,15 @@ func TestParseScreenshotArgs(t *testing.T) {
 	}
 
 	t.Run("defaults", func(t *testing.T) {
-		cfg, err := parseScreenshotArgs([]string{wasmFile})
+		cfg, err := parseRunArgs([]string{wasmFile})
 		if err != nil {
-			t.Fatalf("parseScreenshotArgs() unexpected error: %v", err)
+			t.Fatalf("parseRunArgs() unexpected error: %v", err)
 		}
 		if cfg.wasmFile != wasmFile {
 			t.Errorf("got wasmFile %q, want %q", cfg.wasmFile, wasmFile)
 		}
-		if cfg.output != "screenshot.png" {
-			t.Errorf("got output %q, want %q", cfg.output, "screenshot.png")
+		if cfg.screenshot != "" {
+			t.Errorf("got screenshot %q, want empty", cfg.screenshot)
 		}
 		if cfg.width != 1280 || cfg.height != 720 {
 			t.Errorf("got size %dx%d, want 1280x720", cfg.width, cfg.height)
@@ -208,25 +208,25 @@ func TestParseScreenshotArgs(t *testing.T) {
 
 	t.Run("short flags", func(t *testing.T) {
 		const outPath = "out.png"
-		cfg, err := parseScreenshotArgs([]string{"-o", outPath, "-w", "800", "-height", "600", wasmFile})
+		cfg, err := parseRunArgs([]string{"-s", outPath, "-w", "800", "-height", "600", wasmFile})
 		if err != nil {
-			t.Fatalf("parseScreenshotArgs() unexpected error: %v", err)
+			t.Fatalf("parseRunArgs() unexpected error: %v", err)
 		}
-		if cfg.output != outPath || cfg.width != 800 || cfg.height != 600 {
-			t.Errorf("got config %+v, want output=%q width=800 height=600", cfg, outPath)
+		if cfg.screenshot != outPath || cfg.width != 800 || cfg.height != 600 {
+			t.Errorf("got config %+v, want screenshot=%q width=800 height=600", cfg, outPath)
 		}
 	})
 
 	t.Run("long flags and wasm args", func(t *testing.T) {
 		const outPath = "view.png"
 		extraArgs := []string{"--app-flag", "val"}
-		in := append([]string{"--output", outPath, "--width", "1024", "--height", "768", wasmFile}, extraArgs...)
-		cfg, err := parseScreenshotArgs(in)
+		in := append([]string{"--screenshot", outPath, "--width", "1024", "--height", "768", wasmFile}, extraArgs...)
+		cfg, err := parseRunArgs(in)
 		if err != nil {
-			t.Fatalf("parseScreenshotArgs() unexpected error: %v", err)
+			t.Fatalf("parseRunArgs() unexpected error: %v", err)
 		}
-		if cfg.output != outPath || cfg.width != 1024 || cfg.height != 768 {
-			t.Errorf("got config %+v, want output=%q width=1024 height=768", cfg, outPath)
+		if cfg.screenshot != outPath || cfg.width != 1024 || cfg.height != 768 {
+			t.Errorf("got config %+v, want screenshot=%q width=1024 height=768", cfg, outPath)
 		}
 		if !slices.Equal(cfg.args, extraArgs) {
 			t.Errorf("got args %v, want %v", cfg.args, extraArgs)
@@ -237,17 +237,16 @@ func TestParseScreenshotArgs(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "missing wasm", args: []string{"-o", "out.png"}},
+		{name: "missing wasm", args: []string{"-s", "out.png"}},
 		{name: "non-wasm file", args: []string{notWasmFile}},
-		{name: "empty output", args: []string{"-o", "", wasmFile}},
 		{name: "zero width", args: []string{"-width", "0", wasmFile}},
 		{name: "negative height", args: []string{"-height", "-10", wasmFile}},
 		{name: "unknown flag", args: []string{"--unknown", wasmFile}},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := parseScreenshotArgs(tc.args); err == nil {
-				t.Fatalf("parseScreenshotArgs(%v) succeeded, expected error", tc.args)
+			if _, err := parseRunArgs(tc.args); err == nil {
+				t.Fatalf("parseRunArgs(%v) succeeded, expected error", tc.args)
 			}
 		})
 	}

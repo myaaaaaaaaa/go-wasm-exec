@@ -208,11 +208,11 @@ func (cdp *cdpClient) send(method string, params any, result any) error {
 
 // Config holds execution and optional screenshot settings for running WASM in Chrome.
 type Config struct {
-	wasmFile string
-	args     []string
-	output   string
-	width    int
-	height   int
+	wasmFile   string
+	args       []string
+	screenshot string
+	width      int
+	height     int
 }
 
 // RunWASMInChrome bundles cfg.wasmFile into HTML, executes it in headless Chrome,
@@ -222,8 +222,8 @@ func (cfg Config) RunWASMInChrome() int {
 	if (cfg.width > 0) != (cfg.height > 0) {
 		panic(fmt.Sprintf("RunWASMInChrome called with partial viewport dimensions: %dx%d", cfg.width, cfg.height))
 	}
-	if cfg.output != "" && (cfg.width <= 0 || cfg.height <= 0) {
-		panic(fmt.Sprintf("RunWASMInChrome called with screenshot output %q and invalid dimensions %dx%d", cfg.output, cfg.width, cfg.height))
+	if cfg.screenshot != "" && (cfg.width <= 0 || cfg.height <= 0) {
+		panic(fmt.Sprintf("RunWASMInChrome called with screenshot %q and invalid dimensions %dx%d", cfg.screenshot, cfg.width, cfg.height))
 	}
 
 	htmlContent := BundleWasmToHTML(cfg.wasmFile, defaultHTMLTemplate, cfg.args)
@@ -407,7 +407,7 @@ func (cfg Config) RunWASMInChrome() int {
 			if err != nil {
 				exitf("Error: Could not parse exit code from WASM: %v\n", line)
 			}
-			if cfg.output != "" {
+			if cfg.screenshot != "" {
 				var capture struct {
 					Data string `json:"data"`
 				}
@@ -420,7 +420,7 @@ func (cfg Config) RunWASMInChrome() int {
 				if err != nil {
 					exitf("Error decoding screenshot: %v\n", err)
 				}
-				if err := os.WriteFile(cfg.output, imgBytes, 0644); err != nil {
+				if err := os.WriteFile(cfg.screenshot, imgBytes, 0644); err != nil {
 					exitf("Error writing screenshot: %v\n", err)
 				}
 			}
@@ -445,34 +445,30 @@ func isWasm(path string) bool {
 	return string(buf[:]) == "\x00asm"
 }
 
-func parseScreenshotArgs(screenshotArgs []string) (Config, error) {
+func parseRunArgs(runArgs []string) (Config, error) {
 	cfg := Config{
-		output: "screenshot.png",
 		width:  1280,
 		height: 720,
 	}
 
 	var buf bytes.Buffer
-	fs := flag.NewFlagSet("screenshot", flag.ContinueOnError)
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(&buf)
 	fs.Usage = func() {
-		fmt.Fprintf(&buf, "Usage: %s screenshot [flags] <binary.wasm> [args...]\n", os.Args[0])
+		fmt.Fprintf(&buf, "Usage: %s run [flags] <binary.wasm> [args...]\n", os.Args[0])
 		fs.PrintDefaults()
 	}
 
-	fs.StringVar(&cfg.output, "o", cfg.output, "Output PNG file path (alias for -output)")
-	fs.StringVar(&cfg.output, "output", cfg.output, "Output PNG file path")
+	fs.StringVar(&cfg.screenshot, "s", cfg.screenshot, "Optional PNG screenshot output path (alias for -screenshot)")
+	fs.StringVar(&cfg.screenshot, "screenshot", cfg.screenshot, "Optional PNG screenshot output path")
 	fs.IntVar(&cfg.width, "w", cfg.width, "Viewport width in pixels (alias for -width)")
 	fs.IntVar(&cfg.width, "width", cfg.width, "Viewport width in pixels")
 	fs.IntVar(&cfg.height, "height", cfg.height, "Viewport height in pixels")
 
-	if err := fs.Parse(screenshotArgs); err != nil {
+	if err := fs.Parse(runArgs); err != nil {
 		return Config{}, errors.New(strings.TrimSpace(buf.String()))
 	}
 
-	if cfg.output == "" {
-		return Config{}, errors.New("output path cannot be empty")
-	}
 	if cfg.width <= 0 || cfg.height <= 0 {
 		return Config{}, fmt.Errorf("width and height must be positive, got %dx%d", cfg.width, cfg.height)
 	}
@@ -575,7 +571,7 @@ func help() {
 	fmt.Fprintf(os.Stderr, "Usage:\n")
 	//fmt.Fprintf(os.Stderr, "  %s install                        - Installs utilities and dependencies\n", bin)
 	fmt.Fprintf(os.Stderr, "  %s bundle <binary.wasm> [template.html] [args...] - Prints the bundled HTML to stdout\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s screenshot [flags] <binary.wasm> [args...]     - Runs the WASM file and saves a screenshot\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s run [flags] <binary.wasm> [args...]            - Runs the WASM file in headless Chrome\n", bin)
 	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]                        - Runs the WASM file (go_js_wasm_exec compatible)\n", bin)
 	os.Exit(1)
 }
@@ -617,9 +613,9 @@ func main() {
 		}
 		fmt.Print(message)
 
-	case "screenshot":
-		// Subcommand: Run the WASM file in Chrome and save a screenshot.
-		cfg, err := parseScreenshotArgs(os.Args[2:])
+	case "run":
+		// Subcommand: Run the WASM file in Chrome, optionally saving a screenshot.
+		cfg, err := parseRunArgs(os.Args[2:])
 		if err != nil {
 			exitf("%v\n", err)
 		}
