@@ -206,8 +206,31 @@ func (cdp *cdpClient) send(method string, params any, result any) error {
 	}
 }
 
-// Config holds execution and optional screenshot settings for running WASM in Chrome.
-type Config struct {
+func writeTempHTML(wasmTempDir, htmlContent string) string {
+	tmpFile, err := os.CreateTemp(wasmTempDir, "htmleval-*.html")
+	if err != nil {
+		exitf("Error creating temp file: %v\n", err)
+	}
+	if _, err := tmpFile.WriteString(htmlContent); err != nil {
+		tmpFile.Close()
+		exitf("Error writing temp file: %v\n", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		exitf("Error closing temp file: %v\n", err)
+	}
+	return tmpFile.Name()
+}
+
+func mustFindChrome() string {
+	chromeBin := FindChrome()
+	if chromeBin == "" {
+		exitf("Error: Chrome or Chromium executable not found\n\n%s", ChromeInstallInstructions)
+	}
+	return chromeBin
+}
+
+// RunConfig holds execution and optional screenshot settings for running WASM in Chrome.
+type RunConfig struct {
 	wasmFile   string
 	args       []string
 	screenshot string
@@ -218,7 +241,7 @@ type Config struct {
 // RunWASMInChrome bundles cfg.wasmFile into HTML, executes it in headless Chrome,
 // pipes console output to stdout, optionally saves a screenshot, and returns the exit code.
 // If an error occurs, it logs to stderr and exits via exitf.
-func (cfg Config) RunWASMInChrome() int {
+func (cfg RunConfig) RunWASMInChrome() int {
 	if (cfg.width > 0) != (cfg.height > 0) {
 		panic(fmt.Sprintf("RunWASMInChrome called with partial viewport dimensions: %dx%d", cfg.width, cfg.height))
 	}
@@ -229,16 +252,8 @@ func (cfg Config) RunWASMInChrome() int {
 	htmlContent := BundleWasmToHTML(cfg.wasmFile, defaultHTMLTemplate, cfg.args)
 	wasmTempDir := getWasmTempDir()
 
-	tmpFile, err := os.CreateTemp(wasmTempDir, "htmleval-*.html")
-	if err != nil {
-		exitf("Error creating temp file: %v\n", err)
-	}
-	defer os.Remove(tmpFile.Name())
-
-	if _, err := tmpFile.WriteString(htmlContent); err != nil {
-		exitf("Error writing temp file: %v\n", err)
-	}
-	tmpFile.Close()
+	tmpPath := writeTempHTML(wasmTempDir, htmlContent)
+	defer os.Remove(tmpPath)
 
 	userDataDir, err := os.MkdirTemp(wasmTempDir, "htmleval-user-data-*")
 	if err != nil {
@@ -285,12 +300,7 @@ func (cfg Config) RunWASMInChrome() int {
 		"about:blank",
 	)
 
-	chromeBin := FindChrome()
-	if chromeBin == "" {
-		exitf("Error: Chrome or Chromium executable not found\n\n%s", ChromeInstallInstructions)
-	}
-
-	cmd := exec.Command(chromeBin, args...)
+	cmd := exec.Command(mustFindChrome(), args...)
 	cmd.Env = append(os.Environ(), "TMPDIR="+wasmTempDir, "TMP="+wasmTempDir, "TEMP="+wasmTempDir)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -366,7 +376,7 @@ func (cfg Config) RunWASMInChrome() int {
 		}
 	}
 
-	fileURL := "file://" + filepath.ToSlash(tmpFile.Name())
+	fileURL := "file://" + filepath.ToSlash(tmpPath)
 	if _, err := cdp.write("Page.navigate", map[string]any{
 		"url": fileURL,
 	}); err != nil {
@@ -473,8 +483,8 @@ func parseWasmFlagSet(name string, rawArgs []string, register func(*flag.FlagSet
 	return wasmFile, posArgs[1:], nil
 }
 
-func parseRunArgs(runArgs []string) (Config, error) {
-	cfg := Config{
+func parseRunArgs(runArgs []string) (RunConfig, error) {
+	cfg := RunConfig{
 		width:  1280,
 		height: 720,
 	}
@@ -487,11 +497,11 @@ func parseRunArgs(runArgs []string) (Config, error) {
 		fs.IntVar(&cfg.height, "height", cfg.height, "Viewport height in pixels")
 	})
 	if err != nil {
-		return Config{}, err
+		return RunConfig{}, err
 	}
 
 	if cfg.width <= 0 || cfg.height <= 0 {
-		return Config{}, fmt.Errorf("width and height must be positive, got %dx%d", cfg.width, cfg.height)
+		return RunConfig{}, fmt.Errorf("width and height must be positive, got %dx%d", cfg.width, cfg.height)
 	}
 
 	cfg.wasmFile = wasmFile
@@ -499,26 +509,40 @@ func parseRunArgs(runArgs []string) (Config, error) {
 	return cfg, nil
 }
 
-func parseBundleArgs(bundleArgs []string) (wasmFile, htmlTemplate string, args []string, err error) {
+// BundleConfig holds settings for bundling a WASM binary into HTML.
+type BundleConfig struct {
+	wasmFile     string
+	htmlTemplate string
+	args         []string
+	open         bool
+}
+
+func parseBundleArgs(bundleArgs []string) (BundleConfig, error) {
+	cfg := BundleConfig{
+		htmlTemplate: defaultHTMLTemplate,
+	}
 	var templatePath string
-	wasmFile, args, err = parseWasmFlagSet("bundle", bundleArgs, func(fs *flag.FlagSet) {
+
+	wasmFile, args, err := parseWasmFlagSet("bundle", bundleArgs, func(fs *flag.FlagSet) {
 		fs.StringVar(&templatePath, "t", "", "Optional HTML template file path (alias for -template)")
 		fs.StringVar(&templatePath, "template", "", "Optional HTML template file path")
+		fs.BoolVar(&cfg.open, "open", false, "Write HTML to a temp file, print its file:// URI, and open it in Chrome (--incognito)")
 	})
 	if err != nil {
-		return "", "", nil, err
+		return BundleConfig{}, err
 	}
 
-	htmlTemplate = defaultHTMLTemplate
 	if templatePath != "" {
 		b, err := os.ReadFile(templatePath)
 		if err != nil {
-			return "", "", nil, fmt.Errorf("reading HTML template: %w", err)
+			return BundleConfig{}, fmt.Errorf("reading HTML template: %w", err)
 		}
-		htmlTemplate = string(b)
+		cfg.htmlTemplate = string(b)
 	}
 
-	return wasmFile, htmlTemplate, args, nil
+	cfg.wasmFile = wasmFile
+	cfg.args = args
+	return cfg, nil
 }
 
 // getGobin returns the GOBIN path, falling back to GOPATH/bin if unset.
@@ -564,7 +588,7 @@ func help() {
 	bin := os.Args[0]
 	fmt.Fprintf(os.Stderr, "Usage:\n")
 	//fmt.Fprintf(os.Stderr, "  %s install                        - Installs utilities and dependencies\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s bundle [flags] <binary.wasm> [args...] - Prints the bundled HTML to stdout\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s bundle [flags] <binary.wasm> [args...] - Bundles the WASM file into HTML\n", bin)
 	fmt.Fprintf(os.Stderr, "  %s run [flags] <binary.wasm> [args...]    - Runs the WASM file in headless Chrome\n", bin)
 	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]                - Runs the WASM file (go_js_wasm_exec compatible)\n", bin)
 	os.Exit(1)
@@ -601,13 +625,26 @@ func main() {
 		fmt.Print(message)
 
 	case "bundle":
-		// Subcommand: Print the bundled HTML to stdout instead of running it.
-		wasmFile, htmlTemplate, args, err := parseBundleArgs(os.Args[2:])
+		// Subcommand: Print the bundled HTML to stdout, or write it to a temp file and open it in Chrome.
+		cfg, err := parseBundleArgs(os.Args[2:])
 		if err != nil {
 			exitf("%v\n", err)
 		}
 
-		fmt.Println(BundleWasmToHTML(wasmFile, htmlTemplate, args))
+		html := BundleWasmToHTML(cfg.wasmFile, cfg.htmlTemplate, cfg.args)
+		if !cfg.open {
+			fmt.Println(html)
+			break
+		}
+
+		tmpPath := writeTempHTML(getWasmTempDir(), html)
+		uri := "file://" + filepath.ToSlash(tmpPath)
+		fmt.Println(uri)
+
+		cmd := exec.Command(mustFindChrome(), "--incognito", uri)
+		if err := cmd.Start(); err != nil {
+			exitf("Error starting chrome: %v\n", err)
+		}
 
 	case "run":
 		// Subcommand: Run the WASM file in Chrome, optionally saving a screenshot.
@@ -626,7 +663,7 @@ func main() {
 		args := os.Args[2:]
 
 		if isWasm(wasmFile) {
-			os.Exit(Config{wasmFile: wasmFile, args: args}.RunWASMInChrome())
+			os.Exit(RunConfig{wasmFile: wasmFile, args: args}.RunWASMInChrome())
 		} else {
 			fmt.Fprintln(os.Stderr, wasmFile, "does not appear to be a valid WASM file")
 			help()
