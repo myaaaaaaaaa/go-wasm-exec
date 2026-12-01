@@ -22,9 +22,13 @@ func checkBundleWasmToHTML(t *testing.T, wasmFilePath string, wasmArgs []string)
 }
 
 func TestBundleWasmToHTML(t *testing.T) {
-	dummyContent := []byte("\x00asm\x01\x00\x00\x00")
-	wasmFile := filepath.Join(t.TempDir(), "test.wasm")
-	if err := os.WriteFile(wasmFile, dummyContent, 0644); err != nil {
+	t.Chdir(t.TempDir())
+
+	const (
+		wasmFile  = "test.wasm"
+		dummyWasm = "\x00asm\x01\x00\x00\x00"
+	)
+	if err := os.WriteFile(wasmFile, []byte(dummyWasm), 0644); err != nil {
 		t.Fatalf("failed to create dummy wasm file: %v", err)
 	}
 
@@ -47,15 +51,17 @@ func TestBundleWasmToHTML(t *testing.T) {
 }
 
 func TestParseBundleArgs(t *testing.T) {
-	dummyContent := []byte("\x00asm\x01\x00\x00\x00")
-	tmpDir := t.TempDir()
-	wasmFile := filepath.Join(tmpDir, "test.wasm")
-	if err := os.WriteFile(wasmFile, dummyContent, 0644); err != nil {
+	t.Chdir(t.TempDir())
+
+	const (
+		wasmFile    = "test.wasm"
+		dummyWasm   = "\x00asm\x01\x00\x00\x00"
+		htmlFile    = "custom.html"
+		htmlContent = "<html><body>custom</body></html>"
+	)
+	if err := os.WriteFile(wasmFile, []byte(dummyWasm), 0644); err != nil {
 		t.Fatalf("failed to create dummy wasm file: %v", err)
 	}
-
-	htmlContent := "<html><body>custom</body></html>"
-	htmlFile := filepath.Join(tmpDir, "custom.html")
 	if err := os.WriteFile(htmlFile, []byte(htmlContent), 0644); err != nil {
 		t.Fatalf("failed to create custom html file: %v", err)
 	}
