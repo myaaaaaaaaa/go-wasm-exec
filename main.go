@@ -208,25 +208,25 @@ func (cdp *cdpClient) send(method string, params any, result any) error {
 
 // Config holds execution and optional screenshot settings for running WASM in Chrome.
 type Config struct {
-	wasmFile    string
-	args        []string
-	htmlContent string
-	output      string
-	width       int
-	height      int
+	wasmFile string
+	args     []string
+	output   string
+	width    int
+	height   int
 }
 
-// RunHTMLInChrome executes cfg.htmlContent in headless Chrome, pipes console
-// output to stdout, optionally saves a screenshot, and returns the exit code.
+// RunWASMInChrome bundles cfg.wasmFile into HTML, executes it in headless Chrome,
+// pipes console output to stdout, optionally saves a screenshot, and returns the exit code.
 // If an error occurs, it logs to stderr and exits via exitf.
-func (cfg Config) RunHTMLInChrome() int {
+func (cfg Config) RunWASMInChrome() int {
 	if (cfg.width > 0) != (cfg.height > 0) {
-		panic(fmt.Sprintf("RunHTMLInChrome called with partial viewport dimensions: %dx%d", cfg.width, cfg.height))
+		panic(fmt.Sprintf("RunWASMInChrome called with partial viewport dimensions: %dx%d", cfg.width, cfg.height))
 	}
 	if cfg.output != "" && (cfg.width <= 0 || cfg.height <= 0) {
-		panic(fmt.Sprintf("RunHTMLInChrome called with screenshot output %q and invalid dimensions %dx%d", cfg.output, cfg.width, cfg.height))
+		panic(fmt.Sprintf("RunWASMInChrome called with screenshot output %q and invalid dimensions %dx%d", cfg.output, cfg.width, cfg.height))
 	}
 
+	htmlContent := BundleWasmToHTML(cfg.wasmFile, defaultHTMLTemplate, cfg.args)
 	wasmTempDir := getWasmTempDir()
 
 	tmpFile, err := os.CreateTemp(wasmTempDir, "htmleval-*.html")
@@ -235,7 +235,7 @@ func (cfg Config) RunHTMLInChrome() int {
 	}
 	defer os.Remove(tmpFile.Name())
 
-	if _, err := tmpFile.WriteString(cfg.htmlContent); err != nil {
+	if _, err := tmpFile.WriteString(htmlContent); err != nil {
 		exitf("Error writing temp file: %v\n", err)
 	}
 	tmpFile.Close()
@@ -624,8 +624,7 @@ func main() {
 			exitf("%v\n", err)
 		}
 
-		cfg.htmlContent = BundleWasmToHTML(cfg.wasmFile, defaultHTMLTemplate, cfg.args)
-		os.Exit(cfg.RunHTMLInChrome())
+		os.Exit(cfg.RunWASMInChrome())
 
 	default:
 		// go_js_wasm_exec compatibility mode.
@@ -635,9 +634,7 @@ func main() {
 		args := os.Args[2:]
 
 		if isWasm(wasmFile) {
-			var cfg Config
-			cfg.htmlContent = BundleWasmToHTML(wasmFile, defaultHTMLTemplate, args)
-			os.Exit(cfg.RunHTMLInChrome())
+			os.Exit(Config{wasmFile: wasmFile, args: args}.RunWASMInChrome())
 		} else {
 			fmt.Fprintln(os.Stderr, wasmFile, "does not appear to be a valid WASM file")
 			help()
