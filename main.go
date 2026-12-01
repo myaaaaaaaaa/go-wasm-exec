@@ -445,86 +445,80 @@ func isWasm(path string) bool {
 	return string(buf[:]) == "\x00asm"
 }
 
+func parseWasmFlagSet(name string, rawArgs []string, register func(*flag.FlagSet)) (wasmFile string, args []string, err error) {
+	var buf bytes.Buffer
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(&buf)
+	fs.Usage = func() {
+		fmt.Fprintf(&buf, "Usage: %s %s [flags] <binary.wasm> [args...]\n", os.Args[0], name)
+		fs.PrintDefaults()
+	}
+
+	register(fs)
+
+	if err := fs.Parse(rawArgs); err != nil {
+		return "", nil, errors.New(strings.TrimSpace(buf.String()))
+	}
+
+	posArgs := fs.Args()
+	if len(posArgs) < 1 {
+		fs.Usage()
+		return "", nil, fmt.Errorf("missing WASM binary path\n%s", strings.TrimSpace(buf.String()))
+	}
+
+	wasmFile = posArgs[0]
+	if !isWasm(wasmFile) {
+		return "", nil, fmt.Errorf("%s is not a valid WASM file (missing magic header)", wasmFile)
+	}
+	return wasmFile, posArgs[1:], nil
+}
+
 func parseRunArgs(runArgs []string) (Config, error) {
 	cfg := Config{
 		width:  1280,
 		height: 720,
 	}
 
-	var buf bytes.Buffer
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	fs.SetOutput(&buf)
-	fs.Usage = func() {
-		fmt.Fprintf(&buf, "Usage: %s run [flags] <binary.wasm> [args...]\n", os.Args[0])
-		fs.PrintDefaults()
-	}
-
-	fs.StringVar(&cfg.screenshot, "s", cfg.screenshot, "Optional PNG screenshot output path (alias for -screenshot)")
-	fs.StringVar(&cfg.screenshot, "screenshot", cfg.screenshot, "Optional PNG screenshot output path")
-	fs.IntVar(&cfg.width, "w", cfg.width, "Viewport width in pixels (alias for -width)")
-	fs.IntVar(&cfg.width, "width", cfg.width, "Viewport width in pixels")
-	fs.IntVar(&cfg.height, "height", cfg.height, "Viewport height in pixels")
-
-	if err := fs.Parse(runArgs); err != nil {
-		return Config{}, errors.New(strings.TrimSpace(buf.String()))
+	wasmFile, args, err := parseWasmFlagSet("run", runArgs, func(fs *flag.FlagSet) {
+		fs.StringVar(&cfg.screenshot, "s", cfg.screenshot, "Optional PNG screenshot output path (alias for -screenshot)")
+		fs.StringVar(&cfg.screenshot, "screenshot", cfg.screenshot, "Optional PNG screenshot output path")
+		fs.IntVar(&cfg.width, "w", cfg.width, "Viewport width in pixels (alias for -width)")
+		fs.IntVar(&cfg.width, "width", cfg.width, "Viewport width in pixels")
+		fs.IntVar(&cfg.height, "height", cfg.height, "Viewport height in pixels")
+	})
+	if err != nil {
+		return Config{}, err
 	}
 
 	if cfg.width <= 0 || cfg.height <= 0 {
 		return Config{}, fmt.Errorf("width and height must be positive, got %dx%d", cfg.width, cfg.height)
 	}
 
-	posArgs := fs.Args()
-	if len(posArgs) < 1 {
-		fs.Usage()
-		return Config{}, fmt.Errorf("missing WASM binary path\n%s", strings.TrimSpace(buf.String()))
-	}
-
-	cfg.wasmFile = posArgs[0]
-	if !isWasm(cfg.wasmFile) {
-		return Config{}, fmt.Errorf("%s is not a valid WASM file (missing magic header)", cfg.wasmFile)
-	}
-	cfg.args = posArgs[1:]
-
+	cfg.wasmFile = wasmFile
+	cfg.args = args
 	return cfg, nil
 }
 
-func parseBundleArgs(bundleArgs []string) (wasmFile, htmlTemplate string, args []string) {
-	htmlTemplate = defaultHTMLTemplate
-
-	switch len(bundleArgs) {
-	case 0:
-		exitf("Usage: %s bundle <binary.wasm> [template.html] [args...]\n", os.Args[0])
-	case 1:
-		wasmFile = bundleArgs[0]
-		if !isWasm(wasmFile) {
-			exitf("Error: %s is not a WASM file (missing magic header)\n", wasmFile)
-		}
-	default:
-		arg1 := bundleArgs[0]
-		arg2 := bundleArgs[1]
-
-		var htmlFile string
-		switch {
-		case isWasm(arg1):
-			wasmFile = arg1
-			htmlFile = arg2
-		case isWasm(arg2):
-			wasmFile = arg2
-			htmlFile = arg1
-		default:
-			exitf("Error: neither %s nor %s are a WASM file (missing magic header)\n", arg1, arg2)
-		}
-
-		b, err := os.ReadFile(htmlFile)
-		if err != nil {
-			exitf("Error reading HTML template: %v\n", err)
-		}
-		htmlTemplate = string(b)
-
-		args = bundleArgs[2:]
+func parseBundleArgs(bundleArgs []string) (wasmFile, htmlTemplate string, args []string, err error) {
+	var templatePath string
+	wasmFile, args, err = parseWasmFlagSet("bundle", bundleArgs, func(fs *flag.FlagSet) {
+		fs.StringVar(&templatePath, "t", "", "Optional HTML template file path (alias for -template)")
+		fs.StringVar(&templatePath, "template", "", "Optional HTML template file path")
+	})
+	if err != nil {
+		return "", "", nil, err
 	}
 
-	return wasmFile, htmlTemplate, args
+	htmlTemplate = defaultHTMLTemplate
+	if templatePath != "" {
+		b, err := os.ReadFile(templatePath)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("reading HTML template: %w", err)
+		}
+		htmlTemplate = string(b)
+	}
+
+	return wasmFile, htmlTemplate, args, nil
 }
 
 // getGobin returns the GOBIN path, falling back to GOPATH/bin if unset.
@@ -570,9 +564,9 @@ func help() {
 	bin := os.Args[0]
 	fmt.Fprintf(os.Stderr, "Usage:\n")
 	//fmt.Fprintf(os.Stderr, "  %s install                        - Installs utilities and dependencies\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s bundle <binary.wasm> [template.html] [args...] - Prints the bundled HTML to stdout\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s run [flags] <binary.wasm> [args...]            - Runs the WASM file in headless Chrome\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]                        - Runs the WASM file (go_js_wasm_exec compatible)\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s bundle [flags] <binary.wasm> [args...] - Prints the bundled HTML to stdout\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s run [flags] <binary.wasm> [args...]    - Runs the WASM file in headless Chrome\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]                - Runs the WASM file (go_js_wasm_exec compatible)\n", bin)
 	os.Exit(1)
 }
 
@@ -584,13 +578,6 @@ func main() {
 	command := os.Args[1]
 
 	switch command {
-	case "bundle":
-		// Subcommand: Print the bundled HTML to stdout instead of running it.
-		html := BundleWasmToHTML(parseBundleArgs(os.Args[2:]))
-
-		// Print directly to stdout
-		fmt.Println(html)
-
 	case "install":
 		// Subcommand: Install utilities and dependencies.
 		dest, err := installGoJsWasmExec()
@@ -612,6 +599,15 @@ func main() {
 			message = "Chromium/Chrome is installed at: " + chromePath + "\nYou are good to go!\n"
 		}
 		fmt.Print(message)
+
+	case "bundle":
+		// Subcommand: Print the bundled HTML to stdout instead of running it.
+		wasmFile, htmlTemplate, args, err := parseBundleArgs(os.Args[2:])
+		if err != nil {
+			exitf("%v\n", err)
+		}
+
+		fmt.Println(BundleWasmToHTML(wasmFile, htmlTemplate, args))
 
 	case "run":
 		// Subcommand: Run the WASM file in Chrome, optionally saving a screenshot.

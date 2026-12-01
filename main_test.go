@@ -55,6 +55,7 @@ func TestParseBundleArgs(t *testing.T) {
 
 	const (
 		wasmFile    = "test.wasm"
+		notWasmFile = "not.wasm"
 		dummyWasm   = "\x00asm\x01\x00\x00\x00"
 		htmlFile    = "custom.html"
 		htmlContent = "<html><body>custom</body></html>"
@@ -62,12 +63,18 @@ func TestParseBundleArgs(t *testing.T) {
 	if err := os.WriteFile(wasmFile, []byte(dummyWasm), 0644); err != nil {
 		t.Fatalf("failed to create dummy wasm file: %v", err)
 	}
+	if err := os.WriteFile(notWasmFile, []byte("nope"), 0644); err != nil {
+		t.Fatalf("failed to create non-wasm file: %v", err)
+	}
 	if err := os.WriteFile(htmlFile, []byte(htmlContent), 0644); err != nil {
 		t.Fatalf("failed to create custom html file: %v", err)
 	}
 
 	t.Run("single wasm file", func(t *testing.T) {
-		wasm, tmpl, args := parseBundleArgs([]string{wasmFile})
+		wasm, tmpl, args, err := parseBundleArgs([]string{wasmFile})
+		if err != nil {
+			t.Fatalf("parseBundleArgs() unexpected error: %v", err)
+		}
 		if wasm != wasmFile {
 			t.Errorf("got wasmFile %q, want %q", wasm, wasmFile)
 		}
@@ -79,8 +86,11 @@ func TestParseBundleArgs(t *testing.T) {
 		}
 	})
 
-	t.Run("wasm file and html template", func(t *testing.T) {
-		wasm, tmpl, args := parseBundleArgs([]string{wasmFile, htmlFile})
+	t.Run("short template flag", func(t *testing.T) {
+		wasm, tmpl, args, err := parseBundleArgs([]string{"-t", htmlFile, wasmFile})
+		if err != nil {
+			t.Fatalf("parseBundleArgs() unexpected error: %v", err)
+		}
 		if wasm != wasmFile {
 			t.Errorf("got wasmFile %q, want %q", wasm, wasmFile)
 		}
@@ -92,23 +102,13 @@ func TestParseBundleArgs(t *testing.T) {
 		}
 	})
 
-	t.Run("html template and wasm file reversed", func(t *testing.T) {
-		wasm, tmpl, args := parseBundleArgs([]string{htmlFile, wasmFile})
-		if wasm != wasmFile {
-			t.Errorf("got wasmFile %q, want %q", wasm, wasmFile)
-		}
-		if tmpl != htmlContent {
-			t.Errorf("got template %q, want %q", tmpl, htmlContent)
-		}
-		if len(args) != 0 {
-			t.Errorf("got args %v, want empty", args)
-		}
-	})
-
-	t.Run("with args", func(t *testing.T) {
+	t.Run("long template flag and wasm args", func(t *testing.T) {
 		extraArgs := []string{"--foo", "bar"}
-		bundleArgs := append([]string{wasmFile, htmlFile}, extraArgs...)
-		wasm, tmpl, args := parseBundleArgs(bundleArgs)
+		bundleArgs := append([]string{"--template", htmlFile, wasmFile}, extraArgs...)
+		wasm, tmpl, args, err := parseBundleArgs(bundleArgs)
+		if err != nil {
+			t.Fatalf("parseBundleArgs() unexpected error: %v", err)
+		}
 		if wasm != wasmFile {
 			t.Errorf("got wasmFile %q, want %q", wasm, wasmFile)
 		}
@@ -120,12 +120,50 @@ func TestParseBundleArgs(t *testing.T) {
 		}
 	})
 
+	t.Run("wasm args without template", func(t *testing.T) {
+		extraArgs := []string{"--foo", "bar"}
+		wasm, tmpl, args, err := parseBundleArgs(append([]string{wasmFile}, extraArgs...))
+		if err != nil {
+			t.Fatalf("parseBundleArgs() unexpected error: %v", err)
+		}
+		if wasm != wasmFile {
+			t.Errorf("got wasmFile %q, want %q", wasm, wasmFile)
+		}
+		if tmpl != defaultHTMLTemplate {
+			t.Errorf("got template %q, want default template", tmpl)
+		}
+		if !slices.Equal(args, extraArgs) {
+			t.Errorf("got args %v, want %v", args, extraArgs)
+		}
+	})
+
 	t.Run("nested into BundleWasmToHTML", func(t *testing.T) {
-		html := BundleWasmToHTML(parseBundleArgs([]string{wasmFile}))
+		wasm, tmpl, args, err := parseBundleArgs([]string{wasmFile})
+		if err != nil {
+			t.Fatalf("parseBundleArgs() unexpected error: %v", err)
+		}
+		html := BundleWasmToHTML(wasm, tmpl, args)
 		if !strings.Contains(html, "test.wasm") {
 			t.Fatalf("expected bundled HTML to contain filename 'test.wasm'")
 		}
 	})
+
+	invalidCases := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing wasm", args: []string{"-t", htmlFile}},
+		{name: "non-wasm file", args: []string{notWasmFile}},
+		{name: "missing template file", args: []string{"-t", "missing.html", wasmFile}},
+		{name: "unknown flag", args: []string{"--unknown", wasmFile}},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, _, err := parseBundleArgs(tc.args); err == nil {
+				t.Fatalf("parseBundleArgs(%v) succeeded, expected error", tc.args)
+			}
+		})
+	}
 }
 
 func TestInstallGoJsWasmExec(t *testing.T) {
