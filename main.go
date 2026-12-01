@@ -229,10 +229,43 @@ func mustFindChrome() string {
 	return chromeBin
 }
 
+type wasmConfig struct {
+	wasmFile string
+	args     []string
+}
+
+func (w *wasmConfig) parseWasmFlagSet(name string, rawArgs []string, register func(*flag.FlagSet)) error {
+	var buf bytes.Buffer
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(&buf)
+	fs.Usage = func() {
+		fmt.Fprintf(&buf, "Usage: %s %s [flags] <binary.wasm> [args...]\n", os.Args[0], name)
+		fs.PrintDefaults()
+	}
+
+	register(fs)
+
+	if err := fs.Parse(rawArgs); err != nil {
+		return errors.New(strings.TrimSpace(buf.String()))
+	}
+
+	posArgs := fs.Args()
+	if len(posArgs) < 1 {
+		fs.Usage()
+		return fmt.Errorf("missing WASM binary path\n%s", strings.TrimSpace(buf.String()))
+	}
+
+	w.wasmFile = posArgs[0]
+	if !isWasm(w.wasmFile) {
+		return fmt.Errorf("%s is not a valid WASM file (missing magic header)", w.wasmFile)
+	}
+	w.args = posArgs[1:]
+	return nil
+}
+
 // RunConfig holds execution and optional screenshot settings for running WASM in Chrome.
 type RunConfig struct {
-	wasmFile   string
-	args       []string
+	wasmConfig
 	screenshot string
 	width      int
 	height     int
@@ -455,48 +488,19 @@ func isWasm(path string) bool {
 	return string(buf[:]) == "\x00asm"
 }
 
-func parseWasmFlagSet(name string, rawArgs []string, register func(*flag.FlagSet)) (wasmFile string, args []string, err error) {
-	var buf bytes.Buffer
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(&buf)
-	fs.Usage = func() {
-		fmt.Fprintf(&buf, "Usage: %s %s [flags] <binary.wasm> [args...]\n", os.Args[0], name)
-		fs.PrintDefaults()
-	}
-
-	register(fs)
-
-	if err := fs.Parse(rawArgs); err != nil {
-		return "", nil, errors.New(strings.TrimSpace(buf.String()))
-	}
-
-	posArgs := fs.Args()
-	if len(posArgs) < 1 {
-		fs.Usage()
-		return "", nil, fmt.Errorf("missing WASM binary path\n%s", strings.TrimSpace(buf.String()))
-	}
-
-	wasmFile = posArgs[0]
-	if !isWasm(wasmFile) {
-		return "", nil, fmt.Errorf("%s is not a valid WASM file (missing magic header)", wasmFile)
-	}
-	return wasmFile, posArgs[1:], nil
-}
-
 func parseRunArgs(runArgs []string) (RunConfig, error) {
 	cfg := RunConfig{
 		width:  1280,
 		height: 720,
 	}
 
-	wasmFile, args, err := parseWasmFlagSet("run", runArgs, func(fs *flag.FlagSet) {
+	if err := cfg.parseWasmFlagSet("run", runArgs, func(fs *flag.FlagSet) {
 		fs.StringVar(&cfg.screenshot, "s", cfg.screenshot, "Optional PNG screenshot output path (alias for -screenshot)")
 		fs.StringVar(&cfg.screenshot, "screenshot", cfg.screenshot, "Optional PNG screenshot output path")
 		fs.IntVar(&cfg.width, "w", cfg.width, "Viewport width in pixels (alias for -width)")
 		fs.IntVar(&cfg.width, "width", cfg.width, "Viewport width in pixels")
 		fs.IntVar(&cfg.height, "height", cfg.height, "Viewport height in pixels")
-	})
-	if err != nil {
+	}); err != nil {
 		return RunConfig{}, err
 	}
 
@@ -504,16 +508,13 @@ func parseRunArgs(runArgs []string) (RunConfig, error) {
 		return RunConfig{}, fmt.Errorf("width and height must be positive, got %dx%d", cfg.width, cfg.height)
 	}
 
-	cfg.wasmFile = wasmFile
-	cfg.args = args
 	return cfg, nil
 }
 
 // BundleConfig holds settings for bundling a WASM binary into HTML.
 type BundleConfig struct {
-	wasmFile     string
+	wasmConfig
 	htmlTemplate string
-	args         []string
 	open         bool
 }
 
@@ -523,12 +524,11 @@ func parseBundleArgs(bundleArgs []string) (BundleConfig, error) {
 	}
 	var templatePath string
 
-	wasmFile, args, err := parseWasmFlagSet("bundle", bundleArgs, func(fs *flag.FlagSet) {
+	if err := cfg.parseWasmFlagSet("bundle", bundleArgs, func(fs *flag.FlagSet) {
 		fs.StringVar(&templatePath, "t", "", "Optional HTML template file path (alias for -template)")
 		fs.StringVar(&templatePath, "template", "", "Optional HTML template file path")
 		fs.BoolVar(&cfg.open, "open", false, "Write HTML to a temp file, print its file:// URI, and open it in Chrome (--incognito)")
-	})
-	if err != nil {
+	}); err != nil {
 		return BundleConfig{}, err
 	}
 
@@ -540,8 +540,6 @@ func parseBundleArgs(bundleArgs []string) (BundleConfig, error) {
 		cfg.htmlTemplate = string(b)
 	}
 
-	cfg.wasmFile = wasmFile
-	cfg.args = args
 	return cfg, nil
 }
 
@@ -663,7 +661,10 @@ func main() {
 		args := os.Args[2:]
 
 		if isWasm(wasmFile) {
-			os.Exit(RunConfig{wasmFile: wasmFile, args: args}.RunWASMInChrome())
+			var cfg RunConfig
+			cfg.wasmFile = wasmFile
+			cfg.args = args
+			os.Exit(cfg.RunWASMInChrome())
 		} else {
 			fmt.Fprintln(os.Stderr, wasmFile, "does not appear to be a valid WASM file")
 			help()
