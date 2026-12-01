@@ -241,7 +241,7 @@ func (w *wasmConfig) parseWasmFlagSet(name string, rawArgs []string, register fu
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(&buf)
 	fs.Usage = func() {
-		fmt.Fprintf(&buf, "Usage: %s %s [flags] <binary.wasm|package> [args...]\n", os.Args[0], name)
+		fmt.Fprintf(&buf, "Usage: %s %s [flags] <target> [args...]\n", os.Args[0], name)
 		fs.PrintDefaults()
 	}
 
@@ -254,7 +254,7 @@ func (w *wasmConfig) parseWasmFlagSet(name string, rawArgs []string, register fu
 	posArgs := fs.Args()
 	if len(posArgs) < 1 {
 		fs.Usage()
-		return fmt.Errorf("missing WASM binary or Go package path\n%s", strings.TrimSpace(buf.String()))
+		return fmt.Errorf("missing target (WASM binary, Go package, or inline Go source)\n%s", strings.TrimSpace(buf.String()))
 	}
 
 	w.wasmFile = posArgs[0]
@@ -651,9 +651,10 @@ func help() {
 	bin := os.Args[0]
 	fmt.Fprintf(os.Stderr, "Usage:\n")
 	//fmt.Fprintf(os.Stderr, "  %s install                        - Installs utilities and dependencies\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s bundle [flags] <binary.wasm|package> [args...] - Bundles the WASM file or Go package into HTML\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s run [flags] <binary.wasm|package> [args...]    - Runs the WASM file or Go package in headless Chrome\n", bin)
-	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]                        - Runs the WASM file (go_js_wasm_exec compatible)\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s bundle [flags] <target> [args...] - Bundles a WASM target into HTML\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s run [flags] <target> [args...]    - Runs a WASM target in headless Chrome\n", bin)
+	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]           - Runs a compiled WASM binary (go_js_wasm_exec compatible)\n", bin)
+	fmt.Fprintf(os.Stderr, "\nTarget can be a .wasm binary, Go file/directory/package, or inline Go source (package main + func main).\n")
 	os.Exit(1)
 }
 
