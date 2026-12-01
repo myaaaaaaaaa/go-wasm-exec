@@ -152,19 +152,34 @@ func BundleWasmToHTML(wasmFilePath string, htmlTemplate string, wasmArgs []strin
 	return html
 }
 
-// sendCDP sends a command over WebSocket and blocks until the response with matching id is received.
-func sendCDP(ctx context.Context, c *websocket.Conn, id int, sessionID string, method string, params any, result any) error {
+type cdpClient struct {
+	ctx       context.Context
+	c         *websocket.Conn
+	nextID    int
+	sessionID string
+}
+
+func (cdp *cdpClient) write(method string, params any) (int, error) {
+	cdp.nextID++
+	id := cdp.nextID
+
 	req := map[string]any{
 		"id":     id,
 		"method": method,
 	}
-	if sessionID != "" {
-		req["sessionId"] = sessionID
+	if cdp.sessionID != "" {
+		req["sessionId"] = cdp.sessionID
 	}
 	if params != nil {
 		req["params"] = params
 	}
-	if err := wsjson.Write(ctx, c, req); err != nil {
+	return id, wsjson.Write(cdp.ctx, cdp.c, req)
+}
+
+// send sends a command over WebSocket and blocks until the response with matching id is received.
+func (cdp *cdpClient) send(method string, params any, result any) error {
+	id, err := cdp.write(method, params)
+	if err != nil {
 		return err
 	}
 
@@ -174,7 +189,7 @@ func sendCDP(ctx context.Context, c *websocket.Conn, id int, sessionID string, m
 			Error  any             `json:"error"`
 			Result json.RawMessage `json:"result"`
 		}
-		if err := wsjson.Read(ctx, c, &resp); err != nil {
+		if err := wsjson.Read(cdp.ctx, cdp.c, &resp); err != nil {
 			return err
 		}
 		if resp.ID != id {
@@ -312,41 +327,36 @@ func (cfg Config) RunHTMLInChrome() int {
 	}
 	defer c.Close(websocket.StatusNormalClosure, "")
 
-	nextID := 1
-	allocID := func() int {
-		id := nextID
-		nextID++
-		return id
-	}
+	cdp := cdpClient{ctx: ctx, c: c}
 
 	var createTarget struct {
 		TargetID string `json:"targetId"`
 	}
-	if err := sendCDP(ctx, c, allocID(), "", "Target.createTarget", map[string]any{"url": "about:blank"}, &createTarget); err != nil {
+	if err := cdp.send("Target.createTarget", map[string]any{"url": "about:blank"}, &createTarget); err != nil {
 		exitf("Error creating page target: %v\n", err)
 	}
 
 	var attachTarget struct {
 		SessionID string `json:"sessionId"`
 	}
-	if err := sendCDP(ctx, c, allocID(), "", "Target.attachToTarget", map[string]any{
+	if err := cdp.send("Target.attachToTarget", map[string]any{
 		"targetId": createTarget.TargetID,
 		"flatten":  true,
 	}, &attachTarget); err != nil {
 		exitf("Error attaching to page target: %v\n", err)
 	}
 
-	sessionID := attachTarget.SessionID
+	cdp.sessionID = attachTarget.SessionID
 
-	if err := sendCDP(ctx, c, allocID(), sessionID, "Runtime.enable", nil, nil); err != nil {
+	if err := cdp.send("Runtime.enable", nil, nil); err != nil {
 		exitf("Error enabling Runtime domain: %v\n", err)
 	}
-	if err := sendCDP(ctx, c, allocID(), sessionID, "Page.enable", nil, nil); err != nil {
+	if err := cdp.send("Page.enable", nil, nil); err != nil {
 		exitf("Error enabling Page domain: %v\n", err)
 	}
 
 	if cfg.width > 0 && cfg.height > 0 {
-		if err := sendCDP(ctx, c, allocID(), sessionID, "Emulation.setDeviceMetricsOverride", map[string]any{
+		if err := cdp.send("Emulation.setDeviceMetricsOverride", map[string]any{
 			"width":             cfg.width,
 			"height":            cfg.height,
 			"deviceScaleFactor": 1,
@@ -357,13 +367,8 @@ func (cfg Config) RunHTMLInChrome() int {
 	}
 
 	fileURL := "file://" + filepath.ToSlash(tmpFile.Name())
-	if err := wsjson.Write(ctx, c, map[string]any{
-		"id":        allocID(),
-		"sessionId": sessionID,
-		"method":    "Page.navigate",
-		"params": map[string]any{
-			"url": fileURL,
-		},
+	if _, err := cdp.write("Page.navigate", map[string]any{
+		"url": fileURL,
 	}); err != nil {
 		exitf("Error navigating to page: %v\n", err)
 	}
@@ -379,11 +384,11 @@ func (cfg Config) RunHTMLInChrome() int {
 				} `json:"args"`
 			} `json:"params"`
 		}
-		err = wsjson.Read(ctx, c, &msg)
+		err = wsjson.Read(cdp.ctx, cdp.c, &msg)
 		if err != nil {
 			exitf("Error reading from WebSocket: %v\n", err)
 		}
-		if msg.SessionID != sessionID || msg.Method != "Runtime.consoleAPICalled" {
+		if msg.SessionID != cdp.sessionID || msg.Method != "Runtime.consoleAPICalled" {
 			continue
 		}
 
@@ -406,7 +411,7 @@ func (cfg Config) RunHTMLInChrome() int {
 				var capture struct {
 					Data string `json:"data"`
 				}
-				if err := sendCDP(ctx, c, allocID(), sessionID, "Page.captureScreenshot", map[string]any{
+				if err := cdp.send("Page.captureScreenshot", map[string]any{
 					"format": "png",
 				}, &capture); err != nil {
 					exitf("Error capturing screenshot: %v\n", err)
