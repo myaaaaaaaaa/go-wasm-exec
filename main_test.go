@@ -412,3 +412,21 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 		}
 	})
 }
+
+func TestExitfUnwindsDefers(t *testing.T) {
+	deferRan := false
+	defer func() {
+		r := recover()
+		if _, ok := r.(exitPanic); !ok {
+			t.Fatalf("expected exitPanic, got %T (%v)", r, r)
+		}
+		if !deferRan {
+			t.Fatal("expected deferred cleanup to run before recover")
+		}
+	}()
+	defer func() {
+		deferRan = true
+	}()
+
+	exitf("")
+}

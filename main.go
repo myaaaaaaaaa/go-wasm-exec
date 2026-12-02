@@ -35,10 +35,13 @@ func getWasmTempDir() string {
 	return wasmDir
 }
 
-// exitf prints a formatted string to stderr and exits with status 1.
+type exitPanic struct{}
+
+// exitf prints a formatted string to stderr and panics with exitPanic so
+// deferred cleanups run before main exits with status 1.
 func exitf(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format, args...)
-	os.Exit(1)
+	panic(exitPanic{})
 }
 
 const exitSentinelPrefix = "__GO_WASM_EXIT__:"
@@ -672,6 +675,15 @@ func help() {
 }
 
 func main() {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(exitPanic); ok {
+				os.Exit(1)
+			}
+			panic(r)
+		}
+	}()
+
 	if len(os.Args) < 2 {
 		help()
 	}
