@@ -68,7 +68,9 @@
 			if (text) {
 				await new Promise((resolve) => term.write(text, resolve));
 			}
-			await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+			for (let i = 0; i < 3; i++) {
+				await new Promise((resolve) => requestAnimationFrame(resolve));
+			}
 		};
 	</script>
 </head>
