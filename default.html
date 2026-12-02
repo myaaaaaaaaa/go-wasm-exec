@@ -42,10 +42,9 @@
 			const link = document.createElement("link");
 			link.rel = "stylesheet";
 			link.href = cssUrl;
-			if (importMap.integrity?.[cssUrl]) {
-				link.integrity = importMap.integrity[cssUrl];
-				link.crossOrigin = "anonymous";
-			}
+			link.integrity = importMap.integrity[cssUrl];
+			link.crossOrigin = "anonymous";
+
 			const cssLoaded = new Promise((resolve, reject) => {
 				link.onload = resolve;
 				link.onerror = () => reject(new Error("Failed to load " + cssUrl));
