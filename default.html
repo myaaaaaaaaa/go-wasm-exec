@@ -38,7 +38,7 @@
 		globalThis.renderConsole = async (text) => {
 			// A bit messy, but it allows us to avoid loading xterm.css if we don't need to.
 			const cssUrl = import.meta.resolve("@xterm/xterm/css/xterm.css");
-			const importMap = JSON.parse(document.querySelector('script[type="importmap"]')?.textContent || "{}");
+			const importMap = JSON.parse(document.querySelector('script[type="importmap"]').textContent);
 			const link = document.createElement("link");
 			link.rel = "stylesheet";
 			link.href = cssUrl;
