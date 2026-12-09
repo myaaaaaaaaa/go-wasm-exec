@@ -430,6 +430,8 @@ func (cfg RunConfig) RunWASMInChrome() int {
 	}
 	defer c.Close(websocket.StatusNormalClosure, "")
 
+	c.SetReadLimit(-1)
+
 	cdp := cdpClient{ctx: ctx, c: c}
 
 	var createTarget struct {
@@ -528,7 +530,8 @@ func (cfg RunConfig) RunWASMInChrome() int {
 					Data string `json:"data"`
 				}
 				if err := cdp.send("Page.captureScreenshot", map[string]any{
-					"format": "png",
+					"format":           "png",
+					"optimizeForSpeed": true,
 				}, &capture); err != nil {
 					exitf("Error capturing screenshot: %v\n", err)
 				}
