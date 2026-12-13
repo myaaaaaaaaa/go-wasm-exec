@@ -36,6 +36,20 @@
 	</style>
 	<script type="module">
 		globalThis.renderConsole = async (text) => {
+			// Skip console rendering when the WASM program already populated document.body
+			// (ignoring the injected Go script element and whitespace).
+			const hasBodyContent = Array.from(document.body.childNodes).some((node) => {
+				if (node.nodeType === Node.ELEMENT_NODE) {
+					return node.tagName !== "SCRIPT";
+				}
+				if (node.nodeType === Node.TEXT_NODE) {
+					return node.textContent.trim() !== "";
+				}
+				return false;
+			});
+			if (hasBodyContent) {
+				return;
+			}
 			// A bit messy, but it allows us to avoid loading xterm.css if we don't need to.
 			const cssUrl = import.meta.resolve("@xterm/xterm/css/xterm.css");
 			const importMap = JSON.parse(document.querySelector('script[type="importmap"]').textContent);

@@ -3,6 +3,8 @@ package e2e
 import (
 	"bytes"
 	"errors"
+	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"os/exec"
@@ -69,42 +71,63 @@ func TestE2E(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to run dom.go with go-wasm-exec: %v\nOutput:\n%s", err, out)
 		}
+		if !strings.Contains(string(out), "Hello from DOM!") {
+			t.Errorf("Expected output to contain 'Hello from DOM!', got:\n%s", out)
+		}
 
-		output := string(out)
-		if !strings.Contains(output, "<div>Hello from DOM!</div>") {
-			t.Errorf("Expected output to contain '<div>Hello from DOM!</div>', got:\n%s", output)
+		img, shotOut := captureScreenshot(t, execBin, filepath.Join(tmpDir, "dom.png"), "dom.go")
+		if shotOut != string(out) {
+			t.Errorf("Expected screenshot run output to match non-screenshot output:\nNon-screenshot:\n%s\nScreenshot:\n%s", out, shotOut)
+		}
+
+		wantDOM := color.RGBA{0, 128, 255, 255}
+		if got := color.RGBAModel.Convert(img.At(320, 120)).(color.RGBA); got != wantDOM {
+			t.Errorf("Expected DOM element pixel at (320, 120) to be %v, got %v", wantDOM, got)
+		}
+		wantBG := color.RGBA{255, 255, 255, 255}
+		if got := color.RGBAModel.Convert(img.At(320, 360)).(color.RGBA); got != wantBG {
+			t.Errorf("Expected white page background at (320, 360) to be %v (no terminal overlay), got %v", wantBG, got)
 		}
 	})
 
-	t.Run("Screenshot", func(t *testing.T) {
-		domWasm := filepath.Join(tmpDir, "dom.wasm")
-		wasmBuild := exec.Command("go", "build", "-o", domWasm, "dom.go")
-		wasmBuild.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
-		if err := wasmBuild.Run(); err != nil {
-			t.Fatalf("Failed to build dom.wasm: %v", err)
+	t.Run("Terminal", func(t *testing.T) {
+		img, _ := captureScreenshot(t, execBin, filepath.Join(tmpDir, "terminal.png"), "terminal.go")
+
+		var (
+			wantRed   = color.RGBA{255, 0, 0, 255}
+			wantGreen = color.RGBA{0, 255, 0, 255}
+			wantBlack = color.RGBA{0, 0, 0, 255}
+
+			redCount, greenCount, blackCount int
+			redYSum, greenYSum               int64
+		)
+		bounds := img.Bounds()
+		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+			for x := bounds.Min.X; x < bounds.Max.X; x++ {
+				switch color.RGBAModel.Convert(img.At(x, y)).(color.RGBA) {
+				case wantRed:
+					redCount++
+					redYSum += int64(y)
+				case wantGreen:
+					greenCount++
+					greenYSum += int64(y)
+				case wantBlack:
+					blackCount++
+				}
+			}
 		}
 
-		screenshotPath := filepath.Join(tmpDir, "capture.png")
-		runCmd := exec.Command(execBin, "run", "-screenshot", screenshotPath, "-size", "640x480", domWasm)
-		out, err := runCmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("Failed to run screenshot with go-wasm-exec: %v\nOutput:\n%s", err, out)
+		if redCount < 10000 {
+			t.Errorf("Expected substantial red bar in terminal screenshot, got %d pixels", redCount)
 		}
-
-		if !strings.Contains(string(out), "<div>Hello from DOM!</div>") {
-			t.Errorf("Expected output to contain '<div>Hello from DOM!</div>', got:\n%s", out)
+		if greenCount < 10000 {
+			t.Errorf("Expected substantial green bar in terminal screenshot, got %d pixels", greenCount)
 		}
-
-		imgBytes, err := os.ReadFile(screenshotPath)
-		if err != nil {
-			t.Fatalf("Failed to read screenshot %s: %v", screenshotPath, err)
+		if blackCount < 50000 {
+			t.Errorf("Expected substantial black terminal background, got %d pixels", blackCount)
 		}
-		cfg, err := png.DecodeConfig(bytes.NewReader(imgBytes))
-		if err != nil {
-			t.Fatalf("Failed to decode screenshot PNG: %v", err)
-		}
-		if cfg.Width != 640 || cfg.Height != 480 {
-			t.Errorf("Expected screenshot dimensions 640x480, got %dx%d", cfg.Width, cfg.Height)
+		if redCount > 0 && greenCount > 0 && redYSum/int64(redCount) >= greenYSum/int64(greenCount) {
+			t.Errorf("Expected red bar above green bar (avg y: red=%d, green=%d)", redYSum/int64(redCount), greenYSum/int64(greenCount))
 		}
 	})
 
@@ -126,4 +149,28 @@ func TestE2E(t *testing.T) {
 			t.Errorf("Expected bundled HTML output, got:\n%s", bundleOut)
 		}
 	})
+}
+
+// captureScreenshot runs target with -screenshot at 640x480 and returns the decoded PNG and stdout/stderr output.
+func captureScreenshot(t *testing.T, execBin, screenshotPath, target string) (image.Image, string) {
+	t.Helper()
+
+	runCmd := exec.Command(execBin, "run", "-screenshot", screenshotPath, "-size", "640x480", target)
+	out, err := runCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Failed to run screenshot for %s: %v\nOutput:\n%s", target, err, out)
+	}
+
+	imgBytes, err := os.ReadFile(screenshotPath)
+	if err != nil {
+		t.Fatalf("Failed to read screenshot %s: %v", screenshotPath, err)
+	}
+	img, err := png.Decode(bytes.NewReader(imgBytes))
+	if err != nil {
+		t.Fatalf("Failed to decode screenshot PNG %s: %v", screenshotPath, err)
+	}
+	if bounds := img.Bounds(); bounds.Dx() != 640 || bounds.Dy() != 480 {
+		t.Fatalf("Expected screenshot dimensions 640x480 for %s, got %dx%d", target, bounds.Dx(), bounds.Dy())
+	}
+	return img, string(out)
 }
