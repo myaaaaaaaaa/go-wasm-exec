@@ -281,6 +281,14 @@ func isInlineGo(src string) bool {
 }
 
 func (w *wasmConfig) ensureWasm(stdin io.Reader) error {
+	tmpDir, err := os.MkdirTemp(getWasmTempDir(), "wasmbuild-*")
+	if err != nil {
+		return fmt.Errorf("creating temp build dir: %w", err)
+	}
+	if absDir, err := filepath.Abs(tmpDir); err == nil {
+		tmpDir = absDir
+	}
+
 	if w.wasmFile == "-" {
 		if stdin == nil {
 			panic(`ensureWasm called with target "-" and nil stdin`)
@@ -293,32 +301,29 @@ func (w *wasmConfig) ensureWasm(stdin io.Reader) error {
 			return errors.New("reading Go source from stdin: input is empty")
 		}
 		w.wasmFile = string(src)
-	} else if isWasm(w.wasmFile) {
-		return nil
 	}
-
-	tmpDir, err := os.MkdirTemp(getWasmTempDir(), "wasmbuild-*")
-	if err != nil {
-		return fmt.Errorf("creating temp build dir: %w", err)
-	}
-	if absDir, err := filepath.Abs(tmpDir); err == nil {
-		tmpDir = absDir
-	}
-
-	tmpMainWasm := filepath.Join(tmpDir, "main.wasm")
 
 	target := w.wasmFile
 	var dir string
-	if info, err := os.Stat(w.wasmFile); err == nil && info.IsDir() {
-		dir = w.wasmFile
-		target = "."
-	} else if isInlineGo(w.wasmFile) {
+	if isInlineGo(w.wasmFile) {
 		inlineFile := filepath.Join(tmpDir, "main.go")
 		if err := os.WriteFile(inlineFile, []byte(w.wasmFile), 0644); err != nil {
 			return fmt.Errorf("writing temp main.go: %w", err)
 		}
 		target = inlineFile
+	} else {
+		// Not inline Go source; inspect the filesystem for a prebuilt .wasm binary or directory.
+		if isWasm(w.wasmFile) {
+			return nil
+		} else if info, err := os.Stat(w.wasmFile); err == nil && info.IsDir() {
+			dir = w.wasmFile
+			target = "."
+		} else {
+			// Remaining targets (.go files or package paths) are resolved by 'go build'.
+		}
 	}
+
+	tmpMainWasm := filepath.Join(tmpDir, "main.wasm")
 
 	cmd := exec.Command("go", "build", "-o", tmpMainWasm, target)
 	cmd.Dir = dir
