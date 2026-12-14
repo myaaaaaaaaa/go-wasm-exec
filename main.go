@@ -771,8 +771,12 @@ func getGobin() (string, error) {
 	return "", fmt.Errorf("could not determine GOBIN")
 }
 
-// installGoJsWasmExec writes deno_wasm_exec.js into GOBIN as go_js_wasm_exec.
+// installGoJsWasmExec is a stopgap that copies the current executable into GOBIN as go_js_wasm_exec.
 func installGoJsWasmExec() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("locating current executable: %w", err)
+	}
 	gobin, err := getGobin()
 	if err != nil {
 		return "", fmt.Errorf("determining GOBIN: %w", err)
@@ -780,9 +784,24 @@ func installGoJsWasmExec() (string, error) {
 	if err := os.MkdirAll(gobin, 0755); err != nil {
 		return "", fmt.Errorf("creating GOBIN directory: %w", err)
 	}
+	src, err := os.Open(exe)
+	if err != nil {
+		return "", fmt.Errorf("opening %s: %w", exe, err)
+	}
+	defer src.Close()
+
 	dest := filepath.Join(gobin, "go_js_wasm_exec")
-	if err := os.WriteFile(dest, []byte(denoWasmExecJS), 0755); err != nil {
-		return "", fmt.Errorf("writing %s: %w", dest, err)
+	_ = os.Remove(dest)
+	dst, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
+	if err != nil {
+		return "", fmt.Errorf("creating %s: %w", dest, err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		return "", fmt.Errorf("copying to %s: %w", dest, err)
+	}
+	if err := dst.Close(); err != nil {
+		return "", fmt.Errorf("closing %s: %w", dest, err)
 	}
 	return dest, nil
 }

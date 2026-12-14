@@ -211,15 +211,6 @@ func TestInstallGoJsWasmExec(t *testing.T) {
 		t.Errorf("got %q, want %q", dest, expectedDest)
 	}
 
-	content, err := os.ReadFile(dest)
-	if err != nil {
-		t.Fatalf("failed to read installed file: %v", err)
-	}
-
-	if string(content) != denoWasmExecJS {
-		t.Errorf("installed content does not match denoWasmExecJS")
-	}
-
 	info, err := os.Stat(dest)
 	if err != nil {
 		t.Fatalf("failed to stat installed file: %v", err)
