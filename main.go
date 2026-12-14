@@ -778,14 +778,15 @@ func main() {
 		wasmFile := os.Args[1]
 		args := os.Args[2:]
 
-		if isWasm(wasmFile) {
-			var cfg RunConfig
-			cfg.wasmFile = wasmFile
-			cfg.args = args
-			os.Exit(cfg.RunWASMInChrome())
-		} else {
+		if !isWasm(wasmFile) {
 			fmt.Fprintln(os.Stderr, wasmFile, "does not appear to be a valid WASM file")
 			help()
+			return
 		}
+
+		var cfg RunConfig
+		cfg.wasmFile = wasmFile
+		cfg.args = args
+		os.Exit(cfg.RunWASMInChrome())
 	}
 }
