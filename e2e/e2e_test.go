@@ -26,19 +26,16 @@ func TestE2E(t *testing.T) {
 	}
 
 	t.Run("ExitCode", func(t *testing.T) {
-		wasmFile := filepath.Join(tmpDir, "main.wasm")
-		wasmBuild := exec.Command("go", "build", "-o", wasmFile, "exitcode.go")
-		wasmBuild.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
-		if err := wasmBuild.Run(); err != nil {
-			t.Fatalf("Failed to build test wasm: %v", err)
-		}
-
 		nativeOut, _ := exec.Command("go", "run", "exitcode.go", "flag1", "flag2", "40", "2").Output()
 
-		testExec := func(t *testing.T, cmd ...string) {
-			cmd = append(cmd, wasmFile, "flag1", "flag2", "40", "2")
-			runCmd := exec.Command(cmd[0], cmd[1:]...)
-			out, err := runCmd.Output()
+		runGoWasm := func(wasmRuntime string) *exec.Cmd {
+			cmd := exec.Command("go", "run", "-exec="+execBin, "exitcode.go", "flag1", "flag2", "40", "2")
+			cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "WASM_RUNTIME="+wasmRuntime)
+			return cmd
+		}
+
+		testExec := func(t *testing.T, wasmRuntime string) {
+			out, err := runGoWasm(wasmRuntime).Output()
 			if err == nil {
 				t.Fatalf("Expected command to fail, but succeeded with output:\n%s", out)
 			}
@@ -47,8 +44,8 @@ func TestE2E(t *testing.T) {
 			if !errors.As(err, &exitErr) {
 				t.Fatalf("Expected *exec.ExitError, got %T: %v", err, err)
 			}
-			if exitErr.ExitCode() != 42 {
-				t.Errorf("Expected exit code 42, got: %d", exitErr.ExitCode())
+			if !strings.Contains(string(exitErr.Stderr), "exit status 42") {
+				t.Errorf("Expected stderr to contain 'exit status 42', got:\n%s", exitErr.Stderr)
 			}
 
 			if !strings.Contains(string(out), "Hello") {
@@ -60,8 +57,20 @@ func TestE2E(t *testing.T) {
 			}
 		}
 
-		t.Run("Deno", func(t *testing.T) { testExec(t, "deno", "run", "-A", "../deno_wasm_exec.js") })
-		t.Run("Chromium", func(t *testing.T) { testExec(t, execBin) })
+		t.Run("Deno", func(t *testing.T) { testExec(t, "deno") })
+		t.Run("Chrome", func(t *testing.T) { testExec(t, "chrome") })
+		t.Run("Invalid", func(t *testing.T) {
+			out, err := runGoWasm("invalid").CombinedOutput()
+			if err == nil {
+				t.Fatalf("Expected invalid WASM_RUNTIME to fail, succeeded with:\n%s", out)
+			}
+			if !strings.Contains(string(out), "invalid WASM_RUNTIME") {
+				t.Errorf("Expected error mentioning invalid WASM_RUNTIME, got:\n%s", out)
+			}
+			if strings.Contains(string(out), "Hello") {
+				t.Errorf("Expected exitcode.go not to run with invalid WASM_RUNTIME, got:\n%s", out)
+			}
+		})
 	})
 
 	t.Run("DOM", func(t *testing.T) {

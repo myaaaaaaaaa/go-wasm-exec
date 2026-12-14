@@ -482,3 +482,27 @@ func TestExitfUnwindsDefers(t *testing.T) {
 
 	exitf("")
 }
+
+func TestParseWasmRuntime(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{in: "", want: "chrome"},
+		{in: "chrome", want: "chrome"},
+		{in: "deno", want: "deno"},
+		{in: "invalid", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		got, err := parseWasmRuntime(tc.in)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("parseWasmRuntime(%q) error = %v, wantErr = %v", tc.in, err, tc.wantErr)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("parseWasmRuntime(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

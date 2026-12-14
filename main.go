@@ -212,12 +212,12 @@ func (cdp *cdpClient) send(method string, params any, result any) error {
 	}
 }
 
-func writeTempHTML(wasmTempDir, htmlContent string) string {
-	tmpFile, err := os.CreateTemp(wasmTempDir, "htmleval-*.html")
+func writeTempFile(dir, pattern, content string) string {
+	tmpFile, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		exitf("Error creating temp file: %v\n", err)
 	}
-	if _, err := tmpFile.WriteString(htmlContent); err != nil {
+	if _, err := tmpFile.WriteString(content); err != nil {
 		tmpFile.Close()
 		exitf("Error writing temp file: %v\n", err)
 	}
@@ -363,7 +363,7 @@ func (cfg RunConfig) RunWASMInChrome() int {
 	htmlContent := BundleWasmToHTML(cfg.wasmFile, defaultHTMLTemplate, cfg.args)
 	wasmTempDir := getWasmTempDir()
 
-	tmpPath := writeTempHTML(wasmTempDir, htmlContent)
+	tmpPath := writeTempFile(wasmTempDir, "htmleval-*.html", htmlContent)
 	defer os.Remove(tmpPath)
 
 	userDataDir, err := os.MkdirTemp(wasmTempDir, "htmleval-user-data-*")
@@ -692,7 +692,41 @@ func help() {
 	fmt.Fprintf(os.Stderr, "  %s run [flags] <target> [args...]    - Runs a WASM target in headless Chrome\n", bin)
 	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]           - Runs a compiled WASM binary (go_js_wasm_exec compatible)\n", bin)
 	fmt.Fprintf(os.Stderr, "\nTarget can be a .wasm binary, Go file/directory/package, inline Go source (package main + func main), or - for stdin.\n")
+	fmt.Fprintf(os.Stderr, "In go_js_wasm_exec compatibility mode, set WASM_RUNTIME=chrome|deno (default: chrome).\n")
 	os.Exit(1)
+}
+
+func parseWasmRuntime(runtime string) (string, error) {
+	switch runtime {
+	case "", "chrome":
+		return "chrome", nil
+	case "deno":
+		return "deno", nil
+	default:
+		return "", fmt.Errorf("invalid WASM_RUNTIME=%q: expected \"chrome\" or \"deno\"", runtime)
+	}
+}
+
+func runWasmInDeno(wasmFile string, args []string) int {
+	tmpJS := writeTempFile(getWasmTempDir(), "deno_wasm_exec-*.js", denoWasmExecJS)
+	defer os.Remove(tmpJS)
+
+	denoArgs := append([]string{"run", "-A", tmpJS, wasmFile}, args...)
+	cmd := exec.Command("deno", denoArgs...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if code := exitErr.ExitCode(); code >= 0 {
+				return code
+			}
+			return 1
+		}
+		exitf("Error running deno: %v\n", err)
+	}
+	return 0
 }
 
 func main() {
@@ -750,7 +784,7 @@ func main() {
 			break
 		}
 
-		tmpPath := writeTempHTML(getWasmTempDir(), html)
+		tmpPath := writeTempFile(getWasmTempDir(), "htmleval-*.html", html)
 		uri := "file://" + filepath.ToSlash(tmpPath)
 		fmt.Println(uri)
 
@@ -784,9 +818,21 @@ func main() {
 			return
 		}
 
-		var cfg RunConfig
-		cfg.wasmFile = wasmFile
-		cfg.args = args
-		os.Exit(cfg.RunWASMInChrome())
+		runtime, err := parseWasmRuntime(os.Getenv("WASM_RUNTIME"))
+		if err != nil {
+			exitf("Error: %v\n", err)
+		}
+
+		switch runtime {
+		case "chrome":
+			var cfg RunConfig
+			cfg.wasmFile = wasmFile
+			cfg.args = args
+			os.Exit(cfg.RunWASMInChrome())
+		case "deno":
+			os.Exit(runWasmInDeno(wasmFile, args))
+		default:
+			panic(fmt.Sprintf("unexpected WASM runtime %q", runtime))
+		}
 	}
 }
