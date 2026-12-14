@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -262,7 +263,7 @@ func (w *wasmConfig) parseWasmFlagSet(name string, rawArgs []string, register fu
 	posArgs := fs.Args()
 	if len(posArgs) < 1 {
 		fs.Usage()
-		return fmt.Errorf("missing target (WASM binary, Go package, or inline Go source)\n%s", strings.TrimSpace(buf.String()))
+		return fmt.Errorf("missing target (WASM binary, Go package, inline Go source, or - for stdin)\n%s", strings.TrimSpace(buf.String()))
 	}
 
 	w.wasmFile = posArgs[0]
@@ -279,8 +280,20 @@ func isInlineGo(src string) bool {
 	return inlinePkgMainRe.MatchString(src) && inlineFuncMainRe.MatchString(src)
 }
 
-func (w *wasmConfig) ensureWasm() error {
-	if isWasm(w.wasmFile) {
+func (w *wasmConfig) ensureWasm(stdin io.Reader) error {
+	if w.wasmFile == "-" {
+		if stdin == nil {
+			panic(`ensureWasm called with target "-" and nil stdin`)
+		}
+		src, err := io.ReadAll(stdin)
+		if err != nil {
+			return fmt.Errorf("reading Go source from stdin: %w", err)
+		}
+		if len(bytes.TrimSpace(src)) == 0 {
+			return errors.New("reading Go source from stdin: input is empty")
+		}
+		w.wasmFile = string(src)
+	} else if isWasm(w.wasmFile) {
 		return nil
 	}
 
@@ -673,7 +686,7 @@ func help() {
 	fmt.Fprintf(os.Stderr, "  %s bundle [flags] <target> [args...] - Bundles a WASM target into HTML\n", bin)
 	fmt.Fprintf(os.Stderr, "  %s run [flags] <target> [args...]    - Runs a WASM target in headless Chrome\n", bin)
 	fmt.Fprintf(os.Stderr, "  %s <binary.wasm> [args...]           - Runs a compiled WASM binary (go_js_wasm_exec compatible)\n", bin)
-	fmt.Fprintf(os.Stderr, "\nTarget can be a .wasm binary, Go file/directory/package, or inline Go source (package main + func main).\n")
+	fmt.Fprintf(os.Stderr, "\nTarget can be a .wasm binary, Go file/directory/package, inline Go source (package main + func main), or - for stdin.\n")
 	os.Exit(1)
 }
 
@@ -722,7 +735,7 @@ func main() {
 		if err != nil {
 			exitf("%v\n", err)
 		}
-		if err := cfg.ensureWasm(); err != nil {
+		if err := cfg.ensureWasm(os.Stdin); err != nil {
 			exitf("%v\n", err)
 		}
 
@@ -747,7 +760,7 @@ func main() {
 		if err != nil {
 			exitf("%v\n", err)
 		}
-		if err := cfg.ensureWasm(); err != nil {
+		if err := cfg.ensureWasm(os.Stdin); err != nil {
 			exitf("%v\n", err)
 		}
 

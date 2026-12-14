@@ -153,6 +153,19 @@ func TestParseBundleArgs(t *testing.T) {
 		}
 	})
 
+	t.Run("stdin target", func(t *testing.T) {
+		cfg, err := parseRunArgs([]string{"-screenshot", "out.png", "-size", "640x480", "-", "arg1"})
+		if err != nil {
+			t.Fatalf("parseRunArgs() unexpected error: %v", err)
+		}
+		if cfg.wasmFile != "-" {
+			t.Errorf("got wasmFile %q, want %q", cfg.wasmFile, "-")
+		}
+		if !slices.Equal(cfg.args, []string{"arg1"}) {
+			t.Errorf("got args %v, want %v", cfg.args, []string{"arg1"})
+		}
+	})
+
 	t.Run("package target", func(t *testing.T) {
 		cfg, err := parseBundleArgs([]string{"./cmd/app", "--flag"})
 		if err != nil {
@@ -284,6 +297,19 @@ func TestParseRunArgs(t *testing.T) {
 		}
 	})
 
+	t.Run("stdin target", func(t *testing.T) {
+		cfg, err := parseRunArgs([]string{"-screenshot", "out.png", "-size", "640x480", "-", "arg1"})
+		if err != nil {
+			t.Fatalf("parseRunArgs() unexpected error: %v", err)
+		}
+		if cfg.wasmFile != "-" {
+			t.Errorf("got wasmFile %q, want %q", cfg.wasmFile, "-")
+		}
+		if !slices.Equal(cfg.args, []string{"arg1"}) {
+			t.Errorf("got args %v, want %v", cfg.args, []string{"arg1"})
+		}
+	})
+
 	t.Run("package target", func(t *testing.T) {
 		cfg, err := parseRunArgs([]string{"."})
 		if err != nil {
@@ -332,7 +358,7 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 
 	t.Run("wasm binary is no-op", func(t *testing.T) {
 		cfg := wasmConfig{wasmFile: wasmFile}
-		if err := cfg.ensureWasm(); err != nil {
+		if err := cfg.ensureWasm(nil); err != nil {
 			t.Fatalf("ensureWasm() unexpected error: %v", err)
 		}
 		if cfg.wasmFile != wasmFile {
@@ -352,7 +378,7 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 		}
 
 		cfg := wasmConfig{wasmFile: "proj"}
-		if err := cfg.ensureWasm(); err != nil {
+		if err := cfg.ensureWasm(nil); err != nil {
 			t.Fatalf("ensureWasm() unexpected error: %v", err)
 		}
 
@@ -367,7 +393,7 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 		}
 
 		cfg := wasmConfig{wasmFile: "hello.go"}
-		if err := cfg.ensureWasm(); err != nil {
+		if err := cfg.ensureWasm(nil); err != nil {
 			t.Fatalf("ensureWasm() unexpected error: %v", err)
 		}
 
@@ -379,7 +405,7 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 	t.Run("inline go program", func(t *testing.T) {
 		const inlineSrc = `package main; import "fmt"; func main() { fmt.Println("hi") }`
 		cfg := wasmConfig{wasmFile: inlineSrc}
-		if err := cfg.ensureWasm(); err != nil {
+		if err := cfg.ensureWasm(nil); err != nil {
 			t.Fatalf("ensureWasm() unexpected error: %v", err)
 		}
 
@@ -388,9 +414,35 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 		}
 	})
 
+	t.Run("stdin go program", func(t *testing.T) {
+		const stdinSrc = "package main\nimport \"fmt\"\nfunc main() {\n\tfmt.Println(\"Hello, WASM!\")\n}\n"
+		cfg := wasmConfig{wasmFile: "-"}
+		if err := cfg.ensureWasm(strings.NewReader(stdinSrc)); err != nil {
+			t.Fatalf("ensureWasm() unexpected error: %v", err)
+		}
+
+		if cfg.wasmFile == "-" || !isWasm(cfg.wasmFile) {
+			t.Errorf("expected cfg.wasmFile to be a built WASM binary, got %q", cfg.wasmFile)
+		}
+	})
+
+	t.Run("empty stdin fails", func(t *testing.T) {
+		cfg := wasmConfig{wasmFile: "-"}
+		if err := cfg.ensureWasm(strings.NewReader("   \n\t")); err == nil {
+			t.Fatalf("ensureWasm() succeeded on empty stdin, expected error")
+		}
+	})
+
+	t.Run("invalid stdin go source fails", func(t *testing.T) {
+		cfg := wasmConfig{wasmFile: "-"}
+		if err := cfg.ensureWasm(strings.NewReader("package lib\n")); err == nil {
+			t.Fatalf("ensureWasm() succeeded on non-main stdin source, expected error")
+		}
+	})
+
 	t.Run("non-go file fails", func(t *testing.T) {
 		cfg := wasmConfig{wasmFile: notWasmFile}
-		if err := cfg.ensureWasm(); err == nil {
+		if err := cfg.ensureWasm(nil); err == nil {
 			t.Fatalf("ensureWasm() succeeded on non-go file, expected error")
 		}
 	})
@@ -407,7 +459,7 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 		}
 
 		cfg := wasmConfig{wasmFile: "lib"}
-		if err := cfg.ensureWasm(); err == nil {
+		if err := cfg.ensureWasm(nil); err == nil {
 			t.Fatalf("ensureWasm() succeeded on non-main package, expected error")
 		}
 	})

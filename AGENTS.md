@@ -4,10 +4,16 @@
 
 ## Usage
 
-`run` and `bundle` accept a `.wasm` binary, a Go file/directory/package, or an inline `package main` snippet:
+`run` and `bundle` accept `-` for Go source on stdin, a `.wasm` binary, a Go file/directory/package, or an inline `package main` snippet:
 
 ```sh
-go run . run -screenshot /tmp/out.png -size 640x480 'package main; import "fmt"; func main() { fmt.Println("Hello, WASM!") }'
+go run . run -screenshot /tmp/out.png -size 640x480 - <<_EOF
+package main
+import "fmt"
+func main() {
+    fmt.Println("Hello, WASM!")
+}
+_EOF
 ```
 
 ## Testing
