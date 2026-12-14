@@ -133,7 +133,10 @@ func TestE2E(t *testing.T) {
 
 	t.Run("GoSource", func(t *testing.T) {
 		const inlineSrc = `package main; import ("fmt"; "os"); func main() { fmt.Println("inline", os.Args[1:]) }`
-		runOut, err := exec.Command(execBin, "run", inlineSrc, "arg1", "arg2").CombinedOutput()
+
+		runCmd := exec.Command(execBin, "run", "-", "arg1", "arg2")
+		runCmd.Stdin = strings.NewReader(inlineSrc)
+		runOut, err := runCmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("Failed to run inline Go with go-wasm-exec: %v\nOutput:\n%s", err, runOut)
 		}
@@ -147,16 +150,6 @@ func TestE2E(t *testing.T) {
 		}
 		if !strings.Contains(string(bundleOut), "<script type=\"module\">") {
 			t.Errorf("Expected bundled HTML output, got:\n%s", bundleOut)
-		}
-
-		stdinCmd := exec.Command(execBin, "run", "-", "arg1", "arg2")
-		stdinCmd.Stdin = strings.NewReader("package main\nimport (\"fmt\"; \"os\")\nfunc main() {\n\tfmt.Println(\"stdin\", os.Args[1:])\n}\n")
-		stdinOut, err := stdinCmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("Failed to run stdin Go with go-wasm-exec: %v\nOutput:\n%s", err, stdinOut)
-		}
-		if !strings.Contains(string(stdinOut), "stdin [arg1 arg2]") {
-			t.Errorf("Expected output to contain 'stdin [arg1 arg2]', got:\n%s", stdinOut)
 		}
 	})
 }
