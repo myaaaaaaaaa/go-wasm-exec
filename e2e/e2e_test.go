@@ -161,6 +161,46 @@ func TestE2E(t *testing.T) {
 			t.Errorf("Expected bundled HTML output, got:\n%s", bundleOut)
 		}
 	})
+
+	t.Run("Overlay", func(t *testing.T) {
+		overlayDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(overlayDir, "go.mod"), []byte("module example.com/overlay\n\ngo 1.24\n"), 0644); err != nil {
+			t.Fatalf("Failed to write go.mod: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(overlayDir, "main.go"), []byte("package main\nfunc main() { println(\"old\") }\n"), 0644); err != nil {
+			t.Fatalf("Failed to write main.go: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(overlayDir, "delete-me.go"), []byte("package main\nSYNTAX ERROR\n"), 0644); err != nil {
+			t.Fatalf("Failed to write delete-me.go: %v", err)
+		}
+
+		const overlaySrc = `
+this text is ignored
+
+//go:overlay main.go
+package main
+func main() {
+	print_hello()
+}
+//go:overlay delete-me.go
+//go:overlay print.go
+package main
+import "fmt"
+func print_hello() {
+	fmt.Println("hello")
+}
+`
+		runCmd := exec.Command(execBin, "run", "-")
+		runCmd.Dir = overlayDir
+		runCmd.Stdin = strings.NewReader(overlaySrc)
+		out, err := runCmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("Failed to run overlay Go with go-wasm-exec: %v\nOutput:\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "hello") || strings.Contains(string(out), "old") {
+			t.Errorf("Expected output to contain 'hello' and not 'old', got:\n%s", out)
+		}
+	})
 }
 
 // captureScreenshot runs target with -screenshot at 640x480 and returns the decoded PNG and stdout/stderr output.

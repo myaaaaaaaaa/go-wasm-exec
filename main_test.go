@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -440,6 +441,39 @@ func TestWasmConfigEnsureWasm(t *testing.T) {
 		}
 	})
 
+	t.Run("stdin overlay", func(t *testing.T) {
+		overlayDir := t.TempDir()
+		t.Chdir(overlayDir)
+		if err := os.WriteFile("go.mod", []byte("module example.com/overlay\n\ngo 1.24\n"), 0644); err != nil {
+			t.Fatalf("failed to write go.mod: %v", err)
+		}
+		if err := os.WriteFile("delete-me.go", []byte("package main\nSYNTAX ERROR\n"), 0644); err != nil {
+			t.Fatalf("failed to write delete-me.go: %v", err)
+		}
+
+		const overlaySrc = `
+ignored preamble
+
+//go:overlay main.go
+package main
+func main() { print_hello() }
+
+//go:overlay delete-me.go
+
+//go:overlay print.go
+package main
+import "fmt"
+func print_hello() { fmt.Println("hello") }
+`
+		cfg := wasmConfig{wasmFile: "-"}
+		if err := cfg.ensureWasm(strings.NewReader(overlaySrc)); err != nil {
+			t.Fatalf("ensureWasm() unexpected error: %v", err)
+		}
+		if !isWasm(cfg.wasmFile) {
+			t.Errorf("expected cfg.wasmFile to be a built WASM binary, got %q", cfg.wasmFile)
+		}
+	})
+
 	t.Run("non-go file fails", func(t *testing.T) {
 		cfg := wasmConfig{wasmFile: notWasmFile}
 		if err := cfg.ensureWasm(nil); err == nil {
@@ -505,4 +539,48 @@ func TestParseWasmRuntime(t *testing.T) {
 			t.Errorf("parseWasmRuntime(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
+}
+
+func TestParseGoOverlay(t *testing.T) {
+	t.Run("non-overlay", func(t *testing.T) {
+		const src = "package main\nfunc main() {}\n"
+		preamble, overlays, err := parseGoOverlay(src)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if preamble != src || overlays != nil {
+			t.Fatalf("got (%q, %v), want (%q, nil)", preamble, overlays, src)
+		}
+	})
+
+	t.Run("parses preamble, additions, and deletions", func(t *testing.T) {
+		const src = "this text is ignored\n\n//go:overlay main.go\npackage main\nfunc main() {}\n//go:overlay delete-me.go\n\n\n//go:overlay print.go\npackage main\nfunc p() {}\n"
+		preamble, overlays, err := parseGoOverlay(src)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if wantPreamble := "this text is ignored\n"; preamble != wantPreamble {
+			t.Fatalf("got preamble %q, want %q", preamble, wantPreamble)
+		}
+		want := map[string]string{
+			"main.go":      "package main\nfunc main() {}\n",
+			"delete-me.go": "",
+			"print.go":     "package main\nfunc p() {}\n",
+		}
+		if !maps.Equal(overlays, want) {
+			t.Fatalf("got overlays %#v, want %#v", overlays, want)
+		}
+	})
+
+	t.Run("missing path fails", func(t *testing.T) {
+		if _, _, err := parseGoOverlay("//go:overlay   \npackage main\n"); err == nil {
+			t.Fatal("expected error for missing path")
+		}
+	})
+
+	t.Run("duplicate path fails", func(t *testing.T) {
+		if _, _, err := parseGoOverlay("//go:overlay a.go\npackage main\n//go:overlay a.go\npackage main\n"); err == nil {
+			t.Fatal("expected error for duplicate path")
+		}
+	})
 }

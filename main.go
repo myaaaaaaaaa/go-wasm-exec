@@ -11,10 +11,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -280,6 +282,87 @@ func isInlineGo(src string) bool {
 	return inlinePkgMainRe.MatchString(src) && inlineFuncMainRe.MatchString(src)
 }
 
+// parseGoOverlay splits src into a preamble before the first //go:overlay directive and a map of
+// overlay file paths to their contents (empty string for deletions). If src has no directives,
+// it returns src with a nil overlays map.
+func parseGoOverlay(src string) (preamble string, overlays map[string]string, err error) {
+	var (
+		curPath  string
+		curLines []string
+	)
+
+	flush := func() {
+		content := strings.Join(curLines, "\n")
+		if curPath == "" {
+			preamble = content
+			return
+		}
+		if strings.TrimSpace(content) == "" {
+			overlays[curPath] = ""
+		} else {
+			overlays[curPath] = content + "\n"
+		}
+	}
+
+	scanner := bufio.NewScanner(strings.NewReader(src))
+	for lineNum := 1; scanner.Scan(); lineNum++ {
+		line := scanner.Text()
+		if after, ok := strings.CutPrefix(line, "//go:overlay"); ok && (after == "" || after[0] == ' ' || after[0] == '\t') {
+			path := strings.TrimSpace(after)
+			if path == "" {
+				return "", nil, fmt.Errorf("line %d: //go:overlay directive missing file path", lineNum)
+			}
+			flush()
+			if _, exists := overlays[path]; exists {
+				return "", nil, fmt.Errorf("line %d: duplicate //go:overlay for %q", lineNum, path)
+			}
+			if overlays == nil {
+				overlays = make(map[string]string)
+			}
+			curPath = path
+			curLines = nil
+			continue
+		}
+		curLines = append(curLines, line)
+	}
+	if err := scanner.Err(); err != nil {
+		return "", nil, err
+	}
+	if overlays == nil {
+		return src, nil, nil
+	}
+	flush()
+	return preamble, overlays, nil
+}
+
+func writeOverlayJSON(tmpDir string, overlays map[string]string) (string, error) {
+	replace := make(map[string]string, len(overlays))
+	for i, path := range slices.Sorted(maps.Keys(overlays)) {
+		key := filepath.FromSlash(path)
+		content := overlays[path]
+		if content == "" {
+			replace[key] = ""
+			continue
+		}
+		backingPath := filepath.Join(tmpDir, fmt.Sprintf("overlay-%d%s", i, filepath.Ext(path)))
+		if err := os.WriteFile(backingPath, []byte(content), 0644); err != nil {
+			return "", fmt.Errorf("writing overlay file %s: %w", path, err)
+		}
+		replace[key] = backingPath
+	}
+
+	data, err := json.Marshal(map[string]any{"Replace": replace})
+	if err != nil {
+		return "", fmt.Errorf("marshaling overlay JSON: %w", err)
+	}
+
+	overlayPath := filepath.Join(tmpDir, "overlay.json")
+	if err := os.WriteFile(overlayPath, data, 0644); err != nil {
+		return "", fmt.Errorf("writing overlay.json: %w", err)
+	}
+	return overlayPath, nil
+}
+
 func (w *wasmConfig) ensureWasm(stdin io.Reader) error {
 	tmpDir, err := os.MkdirTemp(getWasmTempDir(), "wasmbuild-*")
 	if err != nil {
@@ -289,6 +372,7 @@ func (w *wasmConfig) ensureWasm(stdin io.Reader) error {
 		tmpDir = absDir
 	}
 
+	var overlayPath string
 	if w.wasmFile == "-" {
 		if stdin == nil {
 			panic(`ensureWasm called with target "-" and nil stdin`)
@@ -300,7 +384,20 @@ func (w *wasmConfig) ensureWasm(stdin io.Reader) error {
 		if len(bytes.TrimSpace(src)) == 0 {
 			return errors.New("reading Go source from stdin: input is empty")
 		}
-		w.wasmFile = string(src)
+
+		preamble, overlays, err := parseGoOverlay(string(src))
+		if err != nil {
+			return err
+		}
+		if len(overlays) > 0 {
+			overlayPath, err = writeOverlayJSON(tmpDir, overlays)
+			if err != nil {
+				return err
+			}
+			w.wasmFile = "."
+		} else {
+			w.wasmFile = preamble
+		}
 	}
 
 	target := w.wasmFile
@@ -325,16 +422,22 @@ func (w *wasmConfig) ensureWasm(stdin io.Reader) error {
 
 	tmpMainWasm := filepath.Join(tmpDir, "main.wasm")
 
-	cmd := exec.Command("go", "build", "-o", tmpMainWasm, target)
+	buildArgs := []string{"build"}
+	if overlayPath != "" {
+		buildArgs = append(buildArgs, "-overlay="+overlayPath)
+	}
+	buildArgs = append(buildArgs, "-o", tmpMainWasm, target)
+
+	cmd := exec.Command("go", buildArgs...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("building WASM from %s: %w", w.wasmFile, err)
+		return fmt.Errorf("building WASM from %s: %w", target, err)
 	}
 	if !isWasm(tmpMainWasm) {
-		return fmt.Errorf("%s did not produce a WASM binary (expected a main package)", w.wasmFile)
+		return fmt.Errorf("%s did not produce a WASM binary (expected a main package)", target)
 	}
 
 	w.wasmFile = tmpMainWasm
