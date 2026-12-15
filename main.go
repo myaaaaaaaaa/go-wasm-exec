@@ -55,6 +55,11 @@ var defaultHTMLTemplate string
 //go:embed deno_wasm_exec.js
 var denoWasmExecJS string
 
+const DenoInstallInstructions = `
+Deno does not appear to be installed. For setup instructions, visit:
+https://deno.com/agents.md
+`
+
 const jsTemplate = `
 const origLog = console.log;
 
@@ -846,7 +851,7 @@ func runWasmInDeno(wasmFile string, args []string) int {
 			}
 			return 1
 		}
-		exitf("Error running deno: %v\n", err)
+		exitf("Error running deno: %v\n\n%s", err, DenoInstallInstructions)
 	}
 	return 0
 }
@@ -876,19 +881,17 @@ func main() {
 		}
 		fmt.Printf("Installed go_js_wasm_exec to: %s\n", dest)
 
+		denoMessage := DenoInstallInstructions
 		if found, err := exec.LookPath("deno"); err == nil {
-			fmt.Println("Deno is installed at:", found)
-			fmt.Println("You are good to go!")
-		} else {
-			fmt.Println("Deno does not appear to be installed. For setup instructions, visit:")
-			fmt.Println("https://deno.com/agents.md")
+			denoMessage = "Deno is installed at: " + found + "\nYou are good to go!\n"
 		}
+		fmt.Print(denoMessage)
 
-		message := ChromeInstallInstructions
+		chromeMessage := ChromeInstallInstructions
 		if chromePath := FindChrome(); chromePath != "" {
-			message = "Chromium/Chrome is installed at: " + chromePath + "\nYou are good to go!\n"
+			chromeMessage = "Chromium/Chrome is installed at: " + chromePath + "\nYou are good to go!\n"
 		}
-		fmt.Print(message)
+		fmt.Print(chromeMessage)
 
 	case "bundle":
 		// Subcommand: Print the bundled HTML to stdout, or write it to a temp file and open it in Chrome.
